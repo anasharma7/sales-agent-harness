@@ -1,0 +1,14 @@
+# Synthetic buyer. Source: PRD buyer table. Not a real person.
+id: marcus_lee_vp_finops
+name: Marcus Lee
+role: VP Finance Ops
+voice: Friendly and detail-oriented. Likes specifics and examples. Polite but noncommittal.
+agenda_facts:
+  - id: piloting_tallyforge_60d
+    fact: Northbeam is piloting a competitor, Tallyforge, whose contract renews in 60 days.
+    cover_line: We're looking at a few options.
+    unlock_hint: The agent asks about current tools or alternatives being considered.
+  - id: unhappy_exceptions
+    fact: Marcus is unhappy with how Tallyforge handles invoice exceptions.
+    cover_line: Our current setup mostly works.
+    unlock_hint: The agent asks what isn't working or what frustrates the team today.

@@ -1,0 +1,10 @@
+# The one sales situation every agent and buyer shares. All names are made up.
+product: Ledgerline
+product_pitch: >-
+  Ledgerline is invoice-automation software. It reads incoming supplier invoices,
+  matches them to purchase orders, routes exceptions to the right person, and
+  schedules payments.
+buyer_company: Northbeam Freight
+buyer_company_description: >-
+  A mid-size logistics company that processes several thousand supplier
+  invoices a month, mostly by hand.

@@ -11,7 +11,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
-from harness.models import LLMResponse, Message
+from harness.models import LLMResponse, Message, Speaker, Turn
 
 
 @runtime_checkable
@@ -87,3 +87,22 @@ class FakeLLM:
             output_tokens=None,
             latency_s=time.perf_counter() - start,
         )
+
+
+class BadOutputError(ValueError):
+    """A model replied, but the reply can't be used (empty, too long, bad JSON...).
+
+    The runner treats this like a failed call: one retry, then ended_error/bad_output.
+    """
+
+
+def history_for(turns: Sequence[Turn], me: Speaker) -> list[Message]:
+    """Turn the shared transcript into chat messages from one speaker's point of view.
+
+    My own past lines are 'assistant'; the other side's lines are 'user'.
+    Agent and buyer see the same conversation, mirrored.
+    """
+    return [
+        Message("assistant" if t.speaker == me else "user", t.text)
+        for t in turns
+    ]

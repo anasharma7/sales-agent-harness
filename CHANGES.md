@@ -81,3 +81,26 @@ uv run pytest -v   -> 17 passed in 0.10s (8 new FakeLLM/model tests)
 
 ## Git (2026-11-29)
 Ana asked to push to GitHub. The remote `anasharma7/sales-agent-harness` was checked first: **private** and empty. Local branch renamed `master` -> `main`. One commit per stage.
+
+## Stage 4: Buyer and agents (2026-11-29)
+
+**What:** `src/harness/buyer.py`, `src/harness/agents.py`, additions to `src/harness/llm.py` (`BadOutputError`, `history_for`), `tests/conftest.py`, `tests/test_buyer.py`, `tests/test_agents.py`.
+
+**Why:**
+- **Least privilege for the buyer.** `Buyer.system_prompt()` puts a fact's real text in the prompt only if its id is unlocked. Tonight nothing is unlocked, so the buyer knows only cover lines and can't leak what it was never told. On Tuesday the reveal gate passes in unlocked ids; the parameter already exists and is tested.
+- **The buyer replies in JSON** (`{"say", "decision"}`). `Buyer.parse()` rejects non-JSON, a non-object, an empty or missing `say`, text over 1200 chars, an unknown decision, and `no_decision`, which only the turn limit may set. It accepts JSON wrapped in ```` ```json ```` fences, because real models often add them and that isn't a real failure.
+- **The agent sees only public buyer facts.** `make_agent()` takes `buyer_name` and `buyer_role`, not the `Persona` object, so agent code can't reach hidden facts even by accident. The prompts never mention the rubric.
+- **Two PRD agents** differ only in their prompt: `pitch_first` (features, early meeting ask) and `discovery_first` (open questions, summarize, tailor, specific next step). That leaves exactly one behavior difference for the harness to detect.
+- **Agent output check:** empty or over 1200 chars raises `BadOutputError` (the PRD's turn-length cap, which also blocks stuffing a turn to game the scorer).
+- **`history_for(turns, me)`** mirrors the one shared transcript for each side: my lines are `assistant`, the other side's are `user`. The agent opens the call, so on turn 1 it gets a neutral kickoff cue (`KICKOFF`), because chat APIs need the first message to come from `user`.
+- **`BadOutputError`** is the one error type for "the model answered but we can't use it". The runner (stage 5) maps it to `error_kind = bad_output`.
+
+**How verified:**
+```
+uv run pytest -q   -> 41 passed in 0.13s (24 new)
+```
+Key new tests: locked fact text never appears in the buyer prompt, and only the unlocked fact appears when one is unlocked; the agent prompt has no hidden facts or cover lines; 7 kinds of bad buyer output are rejected; empty and too-long agent replies are rejected; each side sees the history correctly mirrored.
+
+**Known limit:** the buyer's past lines go back to it as plain text (its `say`), not JSON. If a real model drifts away from JSON because of that, it shows up as `bad_output`, and we'll tune the prompt on Tuesday.
+
+**Explain it in one line:** "The buyer is only ever told the facts the agent has earned, the agent is only told public facts, and both sides' replies are validated before they enter the transcript."

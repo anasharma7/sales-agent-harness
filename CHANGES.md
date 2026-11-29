@@ -182,3 +182,46 @@ uv run harness run           -> "Real models aren't connected yet..." exit 2
 - Code shape (PRD Q1): the core is plain library functions, so a CLI, service or app job can all call `run_conversation()`.
 - Is a 16-line turn limit right for a discovery call, or should it vary by buyer?
 - Jordan's fake run ends `meeting_booked` with a buyer who can't sign. Should "meeting with someone who can't buy" count lower than a meeting with a decision-maker? (Affects the ready bar.)
+
+## Stage 9: Leak check (2026-11-29)
+
+**Decisions (agreed in Q&A before coding):**
+
+| Topic | Decision | Rejected alternative |
+|---|---|---|
+| Detection | Hand-written `leak_phrases` per fact (deterministic) + an optional judge call for paraphrases | Phrases only (misses "no new spend until summer"); judge only (a model call per line, and untestable offline beyond plumbing) |
+| On leak | Stop at once with a new status `ended_leak`; keep the turns as evidence; outcome `None`; `failed_by = buyer` | Flag and continue (costs more, rest of the run is tainted); reuse `ended_error` (a leak would look like a crash) |
+| Gate link | `check_leak(line, persona, unlocked, turn)` only checks locked facts | Flag any fact now, change the signature with the gate |
+| Demo | `harness run --fake --leaky` | Tests only |
+
+**What:** `src/harness/leak.py`, `src/harness/textmatch.py`, `leak_phrases` in all 3 persona files, `RunStatus.ENDED_LEAK` + `Leak` / `LeakMethod` in `models.py`, the leak hook in `runner.py`, `--leaky` in `cli.py` / `fake_scripts.py`, `tests/test_leak.py`, new persona and CLI tests.
+
+**Why:**
+- **Two layers.** Phrases are free, instant and give the same answer every time, so they're the always-on floor. The judge catches paraphrases phrases can't; it only runs when phrases found nothing, and it's shown only the locked facts.
+- **The persona loader guards the phrases.** A phrase that appears in any cover line is rejected (otherwise the buyer would be flagged for saying exactly what it was told), and each fact must contain at least one of its own phrases (otherwise the list doesn't describe the fact). This makes bad phrase lists a load error, not a silent bug.
+- **Whole words, any case** (`textmatch.contains_phrase`): `Q3` matches "until q3." but `freeze` doesn't match "freezer". It's a small regex with `(?<!\w)` / `(?!\w)` lookarounds, Python's version of a word boundary that also works when a phrase starts or ends with punctuation.
+- **Checked before the decision.** A leak on the buyer's final line still counts.
+- **Blame.** A leak is the buyer breaking the test, so `failed_by = buyer` and the outcome is `None` (excluded and re-run, per the PRD), never a "lost" deal. If the *judge* fails twice, that's a harness component failing: `ended_error` with `failed_by = None` and a detail starting `leak check:`.
+- **Log-safe record.** `Leak` holds the fact id, turn, method and the persona-file phrase that matched, never the buyer's line.
+- `run_conversation(..., leak_judge=None)`: phrases-only runs inline (no thread, no model call); with a judge, the check goes through the same `call_with_retry` timeout + retry as every model call.
+- `typing.Protocol` again for `LeakJudge`: any object with `leaked_fact_ids(line, locked)` works, like a Java interface without `implements`.
+
+**Assumption (synthetic data):** I wrote the leak phrases for all 6 facts. Some are broad on purpose (Jordan's `security`, Marcus's `piloting`): a false alarm costs one re-run, a missed leak corrupts a score. Tune them in the YAML if real runs show false alarms.
+
+**Known limits:**
+- Phrases miss paraphrases; that's the judge's job, and it's off until real models are connected.
+- The judge itself can be wrong. Once keys arrive, test it on a small set of hand-written leaky and clean paraphrases before trusting it.
+- Until the reveal gate exists, every fact is locked for the whole run, so any fact spoken counts as a leak.
+
+**How verified:**
+```
+uv run pytest -q   (run 3 times)          -> 92 passed in ~0.5s, each time (29 new)
+uv run harness run --fake                 -> completed / follow_up, exit 0 (unchanged)
+uv run harness run --fake --leaky         -> Turn 4 [LEAK: budget_frozen_q3], ended_leak,
+                                             "caught by phrase 'frozen'", exit 1
+uv run harness run --fake --leaky --persona jordan_kim_ap_manager
+                                          -> [LEAK: no_budget_authority], caught by 'sign off'
+```
+Key new tests: a planted leaky buyer ends the run at turn 4 with evidence kept and no further agent calls; the same line with the fact unlocked is not flagged; unlocking one fact still protects the other; every cover line passes and every fact spoken verbatim is caught; the judge catches a paraphrase, is skipped when a phrase matched or nothing is locked, and sees only locked facts; 4 kinds of bad judge output are rejected; a failing judge ends as a harness error with no transcript text; the leak record holds no transcript text; `--leaky` fails with exit 1 for all 3 buyers.
+
+**Explain it in one line:** "Every buyer line is checked against the facts that are still locked, first by exact phrases and optionally by a judge for paraphrases; a hit ends the run at that turn as a harness failure, so a leaky buyer can never inflate or deflate an agent's score."

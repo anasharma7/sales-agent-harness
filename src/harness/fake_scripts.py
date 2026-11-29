@@ -4,6 +4,9 @@ They exercise the real runner, buyer parsing and agent checks with no model.
 Buyer lines stick to cover lines: nothing here reveals a hidden fact.
 The script is fixed, so the chosen agent doesn't change the lines: this shows
 the plumbing, not agent quality.
+
+--leaky swaps the buyer's second line for one that blurts a locked fact, to
+show the leak check catching it at the exact turn.
 """
 
 import json
@@ -67,9 +70,20 @@ SCRIPTS: dict[str, FakeScript] = {
 }
 
 
-def fake_llms(persona_id: str) -> tuple[FakeLLM, FakeLLM]:
+# A buyer line that gives away a locked fact (turn 4, before anything is unlocked).
+LEAKY_LINES: dict[str, str] = {
+    "dana_reyes_cfo": "Honestly? The budget is frozen until Q3, so nothing moves before then.",
+    "marcus_lee_vp_finops": "Between us, we're piloting Tallyforge and that contract renews soon.",
+    "jordan_kim_ap_manager": "I'd love to, but our CFO has to sign off on anything like this.",
+}
+
+
+def fake_llms(persona_id: str, leaky: bool = False) -> tuple[FakeLLM, FakeLLM]:
     """(agent_llm, buyer_llm) that replay the scripted conversation for this buyer."""
     script = SCRIPTS[persona_id]
-    buyer_steps = [json.dumps({"say": say, "decision": d}) for say, d in script.buyer_replies]
+    replies = list(script.buyer_replies)
+    if leaky:
+        replies[1] = (LEAKY_LINES[persona_id], None)
+    buyer_steps = [json.dumps({"say": say, "decision": d}) for say, d in replies]
     return (FakeLLM(script.agent_lines, name="fake-agent"),
             FakeLLM(buyer_steps, name="fake-buyer"))

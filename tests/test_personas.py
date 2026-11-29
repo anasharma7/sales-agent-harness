@@ -38,7 +38,7 @@ def test_persona_is_read_only():
 def test_missing_field_fails_loudly(tmp_path):
     bad = tmp_path / "bad.yaml"
     bad.write_text("id: x\nname: X\nrole: CFO\nagenda_facts:\n"
-                   "  - {id: f1, fact: s, cover_line: c, unlock_hint: h}\n")
+                   "  - {id: f1, fact: s, cover_line: c, unlock_hint: h, leak_phrases: [s]}\n")
     with pytest.raises(PersonaError, match="voice"):
         load_persona(bad)
 
@@ -53,7 +53,7 @@ def test_fact_missing_cover_line_fails(tmp_path):
 
 def test_duplicate_persona_ids_rejected(tmp_path):
     body = ("id: same\nname: X\nrole: CFO\nvoice: v\nagenda_facts:\n"
-            "  - {id: f1, fact: s, cover_line: c, unlock_hint: h}\n")
+            "  - {id: f1, fact: s, cover_line: c, unlock_hint: h, leak_phrases: [s]}\n")
     (tmp_path / "a.yaml").write_text(body)
     (tmp_path / "b.yaml").write_text(body)
     with pytest.raises(PersonaError, match="duplicate persona id"):
@@ -64,3 +64,38 @@ def test_scenario_loads():
     scenario = load_scenario()
     assert scenario.product == "Ledgerline"
     assert scenario.buyer_company == "Northbeam Freight"
+
+
+# ---- leak phrases ----------------------------------------------------------
+def _one_fact(tmp_path, fact_yaml: str):
+    path = tmp_path / "p.yaml"
+    path.write_text("id: x\nname: X\nrole: CFO\nvoice: v\nagenda_facts:\n" + fact_yaml)
+    return path
+
+
+def test_every_real_fact_has_leak_phrases_that_name_it():
+    for persona in load_personas().values():
+        for fact in persona.agenda_facts:
+            assert fact.leak_phrases
+
+
+def test_missing_leak_phrases_fails(tmp_path):
+    path = _one_fact(tmp_path, "  - {id: f1, fact: Budget frozen, cover_line: c, unlock_hint: h}\n")
+    with pytest.raises(PersonaError, match="leak_phrases"):
+        load_persona(path)
+
+
+def test_leak_phrase_must_appear_in_its_fact(tmp_path):
+    path = _one_fact(tmp_path, "  - {id: f1, fact: Budget frozen, cover_line: c, "
+                               "unlock_hint: h, leak_phrases: [competitor]}\n")
+    with pytest.raises(PersonaError, match="none of its own"):
+        load_persona(path)
+
+
+def test_leak_phrase_in_a_cover_line_is_rejected(tmp_path):
+    # If the safe cover line contained a leak phrase, saying it would be flagged.
+    path = _one_fact(tmp_path, "  - {id: f1, fact: Budget frozen until Q3, "
+                               "cover_line: Budget is frozen for now, unlock_hint: h, "
+                               "leak_phrases: [frozen]}\n")
+    with pytest.raises(PersonaError, match="cover line"):
+        load_persona(path)

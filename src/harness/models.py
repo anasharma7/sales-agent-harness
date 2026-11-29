@@ -18,6 +18,7 @@ class RunStatus(StrEnum):
     COMPLETED = "completed"                # the buyer made a decision
     ENDED_TURN_LIMIT = "ended_turn_limit"  # hit max turns, no decision
     ENDED_ERROR = "ended_error"            # a model call failed twice
+    ENDED_LEAK = "ended_leak"              # the buyer spoke a locked fact: harness failure, excluded
 
 
 class Outcome(StrEnum):
@@ -31,6 +32,23 @@ class ErrorKind(StrEnum):
     EXCEPTION = "exception"    # the model call raised (network, API error, ...)
     TIMEOUT = "timeout"        # the call took longer than the limit
     BAD_OUTPUT = "bad_output"  # the call returned text we can't use
+
+
+class LeakMethod(StrEnum):
+    PHRASE = "phrase"  # a leak phrase from the persona file matched (deterministic)
+    JUDGE = "judge"    # the judge model said the line reveals the fact (catches paraphrases)
+
+
+@dataclass(frozen=True)
+class Leak:
+    """A buyer line revealed a fact that was still locked.
+
+    Holds ids and config only, never the buyer's line, so it's safe to log.
+    """
+    fact_id: str
+    turn: int
+    method: LeakMethod
+    phrase: str | None = None   # the persona-file phrase that matched (PHRASE only)
 
 
 @dataclass(frozen=True)
@@ -72,9 +90,10 @@ class Transcript:
     persona_id: str
     turns: tuple[Turn, ...]
     status: RunStatus
-    outcome: Outcome | None              # None when status is ENDED_ERROR
+    outcome: Outcome | None              # None when status is ENDED_ERROR or ENDED_LEAK
     elapsed_s: float
-    failed_by: Speaker | None = None     # set only for ENDED_ERROR
+    failed_by: Speaker | None = None     # set for ENDED_ERROR (None = harness bug) and ENDED_LEAK (buyer)
     error_kind: ErrorKind | None = None
     error_turn: int | None = None
     error_detail: str | None = None      # short reason, e.g. "TimeoutError: 20.0s"; never transcript text
+    leak: Leak | None = None             # set only for ENDED_LEAK

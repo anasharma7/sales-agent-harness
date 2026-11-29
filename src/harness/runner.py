@@ -3,6 +3,7 @@
 Models only write lines. This code decides who speaks (agent on odd turns,
 buyer on even turns), when it ends (buyer decision or turn limit), and what
 happens when a model call fails (one retry, then a clean ended_error).
+Every buyer line is leak-checked; a locked fact spoken ends the run as ended_leak.
 run_conversation() never raises and never hangs.
 """
 
@@ -14,8 +15,9 @@ from typing import TypeVar
 
 from harness.agents import Agent
 from harness.buyer import Buyer
+from harness.leak import LeakJudge, check_leak
 from harness.llm import BadOutputError
-from harness.models import ErrorKind, Outcome, RunStatus, Speaker, Transcript, Turn
+from harness.models import ErrorKind, Leak, Outcome, RunStatus, Speaker, Transcript, Turn
 
 T = TypeVar("T")
 
@@ -87,7 +89,10 @@ def run_conversation(
     call_timeout_s: float = DEFAULT_TIMEOUT_S,
     retries: int = DEFAULT_RETRIES,
     run_id: str | None = None,
+    leak_judge: LeakJudge | None = None,
 ) -> Transcript:
+    """Run one conversation. The phrase leak check is always on; pass leak_judge
+    to also catch paraphrased leaks (one extra model call per buyer line)."""
     # Bad settings are a programmer error, caught before the run starts.
     if max_turns < 1 or retries < 0 or call_timeout_s <= 0:
         raise ValueError("need max_turns >= 1, retries >= 0, call_timeout_s > 0")
@@ -106,6 +111,10 @@ def run_conversation(
     def fail(who: Speaker | None, n: int, kind: ErrorKind, detail: str) -> Transcript:
         return finish(RunStatus.ENDED_ERROR, None, failed_by=who,
                       error_kind=kind, error_turn=n, error_detail=detail)
+
+    def leaked(leak: Leak) -> Transcript:
+        # A leak is the buyer breaking the test, not the agent losing: outcome None.
+        return finish(RunStatus.ENDED_LEAK, None, failed_by=Speaker.BUYER, leak=leak)
 
     try:
         for n in range(1, max_turns + 1):
@@ -133,7 +142,22 @@ def run_conversation(
                     return fail(Speaker.BUYER, n, f.kind, f.detail)
                 turns.append(Turn(n, Speaker.BUYER, reply.say, response.latency_s,
                                   response.input_tokens, response.output_tokens, attempts))
-                # TUESDAY: the leak check reads reply.say here against locked facts.
+
+                # Leak check, before the decision: a leak on the last line still counts.
+                # The line stays in the transcript as evidence of the exact turn.
+                say = reply.say
+                if leak_judge is None:   # phrases only: instant, no model call
+                    leak = check_leak(say, buyer.persona, unlocked, n)
+                else:
+                    try:
+                        leak, _ = call_with_retry(
+                            lambda: check_leak(say, buyer.persona, unlocked, n, leak_judge),
+                            timeout_s=call_timeout_s, retries=retries)
+                    except CallFailed as f:
+                        # The judge is part of the harness, so its failure isn't the buyer's.
+                        return fail(None, n, f.kind, f"leak check: {f.detail}"[:200])
+                if leak is not None:
+                    return leaked(leak)
                 if reply.decision is not None:
                     return finish(RunStatus.COMPLETED, reply.decision)
 

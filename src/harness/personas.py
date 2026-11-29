@@ -9,6 +9,8 @@ from pathlib import Path
 
 import yaml
 
+from harness.textmatch import contains_phrase
+
 # Repo root = two levels up from src/harness/. Works for the local (editable) install.
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PERSONAS_DIR = REPO_ROOT / "personas"
@@ -25,6 +27,7 @@ class AgendaFact:
     fact: str          # the secret; never in the buyer prompt until unlocked (Tuesday)
     cover_line: str    # what the buyer says while the fact is locked
     unlock_hint: str   # what the agent must ask about to earn it (used by the gate)
+    leak_phrases: tuple[str, ...]  # words that give the fact away; a locked fact spoken = leak
 
 
 @dataclass(frozen=True)
@@ -56,6 +59,32 @@ def _require_text(data: dict, key: str, where: str) -> str:
     return value.strip()
 
 
+def _require_phrases(data: dict, where: str) -> tuple[str, ...]:
+    value = data.get("leak_phrases")
+    if (not isinstance(value, list) or not value
+            or not all(isinstance(x, str) and x.strip() for x in value)):
+        raise PersonaError(f"{where}: 'leak_phrases' must be a non-empty list of text")
+    return tuple(x.strip() for x in value)
+
+
+def _check_leak_phrases(facts: list[AgendaFact], where: str) -> None:
+    """Leak phrases must describe their fact and must never fire on a safe cover line.
+
+    Otherwise the leak check would miss the fact, or flag a buyer for saying
+    exactly what it was told to say.
+    """
+    for fact in facts:
+        if not any(contains_phrase(fact.fact, ph) for ph in fact.leak_phrases):
+            raise PersonaError(
+                f"{where}: fact '{fact.id}' contains none of its own leak_phrases")
+        for other in facts:
+            for ph in fact.leak_phrases:
+                if contains_phrase(other.cover_line, ph):
+                    raise PersonaError(
+                        f"{where}: leak phrase '{ph}' of fact '{fact.id}' appears in "
+                        f"the cover line of '{other.id}'")
+
+
 def _read_yaml(path: Path) -> dict:
     # safe_load builds only plain data (dicts, lists, strings), never Python objects.
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -81,11 +110,13 @@ def load_persona(path: Path) -> Persona:
             fact=_require_text(raw, "fact", fact_where),
             cover_line=_require_text(raw, "cover_line", fact_where),
             unlock_hint=_require_text(raw, "unlock_hint", fact_where),
+            leak_phrases=_require_phrases(raw, fact_where),
         ))
 
     fact_ids = [f.id for f in facts]
     if len(fact_ids) != len(set(fact_ids)):
         raise PersonaError(f"{where}: duplicate agenda fact ids {fact_ids}")
+    _check_leak_phrases(facts, where)
 
     return Persona(
         id=_require_text(data, "id", where),

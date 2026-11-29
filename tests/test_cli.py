@@ -55,3 +55,16 @@ def test_real_mode_is_not_available_yet(capsys):
 def test_unknown_persona_is_rejected():
     with pytest.raises(SystemExit):
         main(["run", "--fake", "--persona", "nobody"])
+
+
+@pytest.mark.parametrize("persona_id", sorted(EXPECTED_OUTCOME))
+def test_leaky_fake_run_is_caught_and_fails(capsys, persona_id):
+    code = main(["run", "--fake", "--leaky", "--persona", persona_id])
+    out = capsys.readouterr().out
+    persona = load_personas()[persona_id]
+
+    assert code == 1                                  # a leak fails the test
+    assert f"Turn 4 · {persona.label}:  [LEAK:" in out
+    assert "Status:     ended_leak" in out
+    assert "buyer leaked: run excluded" in out
+    assert "spoken on turn 4" in out

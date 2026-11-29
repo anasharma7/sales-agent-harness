@@ -12,7 +12,7 @@ from harness import __version__
 from harness.agents import AGENT_KINDS, make_agent
 from harness.buyer import Buyer
 from harness.fake_scripts import SCRIPTS, fake_llms
-from harness.models import Speaker, Transcript
+from harness.models import RunStatus, Speaker, Transcript
 from harness.personas import Persona, load_personas, load_scenario
 from harness.runner import DEFAULT_MAX_TURNS, DEFAULT_TIMEOUT_S, run_conversation
 
@@ -35,6 +35,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--max-turns", type=int, default=DEFAULT_MAX_TURNS)
     run.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S,
                      help="seconds allowed per model call")
+    run.add_argument("--leaky", action="store_true",
+                     help="fake buyer blurts a locked fact on turn 4, to show the leak check")
     return parser
 
 
@@ -44,7 +46,9 @@ def format_transcript(t: Transcript, persona: Persona) -> str:
     for turn in t.turns:
         who = f"Agent ({t.agent_name})" if turn.speaker is Speaker.AGENT else persona.label
         retry = "  [retried]" if turn.attempts > 1 else ""
-        head = f"Turn {turn.n} · {who}:{retry}"
+        leak = (f"  [LEAK: {t.leak.fact_id}]"
+                if t.leak is not None and t.leak.turn == turn.n else "")
+        head = f"Turn {turn.n} · {who}:{retry}{leak}"
         lines.append(head)
         lines.append(textwrap.fill(turn.text, width=88,
                                    initial_indent="    ", subsequent_indent="    "))
@@ -54,10 +58,15 @@ def format_transcript(t: Transcript, persona: Persona) -> str:
 def format_summary(t: Transcript) -> str:
     rows = [
         ("Status", t.status),
-        ("Outcome", t.outcome or "none (run errored)"),
+        ("Outcome", t.outcome or ("none (buyer leaked: run excluded)"
+                                  if t.leak else "none (run errored)")),
         ("Turns", len(t.turns)),
         ("Elapsed", f"{t.elapsed_s:.2f}s"),
     ]
+    if t.leak:
+        how = f"phrase '{t.leak.phrase}'" if t.leak.phrase else "judge"
+        rows += [("Leak", f"locked fact '{t.leak.fact_id}' spoken on turn {t.leak.turn} "
+                          f"(caught by {how})")]
     if t.error_kind:
         rows += [("Failed by", t.failed_by or "harness"), ("Error", t.error_kind),
                  ("Error turn", t.error_turn), ("Detail", t.error_detail)]
@@ -75,7 +84,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     scenario = load_scenario()
     persona = load_personas()[args.persona]
-    agent_llm, buyer_llm = fake_llms(persona.id)
+    agent_llm, buyer_llm = fake_llms(persona.id, leaky=args.leaky)
     agent = make_agent(args.agent, scenario, agent_llm,
                        buyer_name=persona.name, buyer_role=persona.role)
     buyer = Buyer(persona, scenario, buyer_llm)
@@ -90,7 +99,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     print(format_transcript(t, persona))
     print()
     print(format_summary(t))
-    return 1 if t.error_kind else 0   # non-zero exit lets scripts/CI spot failed runs
+    # Non-zero exit lets scripts/CI spot failed runs: errors and leaks both fail the test.
+    return 1 if t.status in (RunStatus.ENDED_ERROR, RunStatus.ENDED_LEAK) else 0
 
 
 def main(argv: list[str] | None = None) -> int:

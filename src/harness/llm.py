@@ -1,0 +1,89 @@
+"""The single doorway for every model call.
+
+Agents, buyers and (later) the judge all call an LLMClient. Swapping providers
+(Gemini, Claude, ...) means adding one class here; nothing else changes.
+Tonight there is only FakeLLM, which replays a script so tests are deterministic.
+"""
+
+import threading
+import time
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from typing import Protocol, runtime_checkable
+
+from harness.models import LLMResponse, Message
+
+
+@runtime_checkable
+class LLMClient(Protocol):
+    """Anything with this method counts as a model client (no 'implements' needed)."""
+
+    def complete(self, system: str, messages: Sequence[Message]) -> LLMResponse: ...
+
+
+@dataclass(frozen=True)
+class Delay:
+    """Script step: wait `seconds`, then reply with `text`. Used to test timeouts."""
+    seconds: float
+    text: str = ""
+
+
+# A script step is a reply, an exception to raise, or a delayed reply.
+Step = str | BaseException | Delay
+
+
+@dataclass(frozen=True)
+class FakeCall:
+    """What FakeLLM was asked, so tests can check the prompt it received."""
+    system: str
+    messages: tuple[Message, ...]
+
+
+class FakeScriptExhausted(RuntimeError):
+    """The code made more model calls than the test scripted: a test or logic bug."""
+
+
+class FakeLLM:
+    """Replays scripted steps in order, one per call. Never touches the network.
+
+    Reports no token counts (None): we don't invent numbers, even fake ones.
+    """
+
+    def __init__(self, script: Iterable[Step], name: str = "fake"):
+        self.name = name
+        self._script: list[Step] = list(script)
+        self._next = 0
+        self.calls: list[FakeCall] = []
+        # The runner calls models from worker threads; the lock keeps the
+        # step counter correct if two calls ever overlap.
+        self._lock = threading.Lock()
+
+    @property
+    def remaining(self) -> int:
+        return len(self._script) - self._next
+
+    def complete(self, system: str, messages: Sequence[Message]) -> LLMResponse:
+        with self._lock:
+            self.calls.append(FakeCall(system=system, messages=tuple(messages)))
+            if self._next >= len(self._script):
+                raise FakeScriptExhausted(
+                    f"{self.name}: call #{len(self.calls)} but only "
+                    f"{len(self._script)} steps were scripted"
+                )
+            step = self._script[self._next]
+            self._next += 1
+
+        start = time.perf_counter()
+        if isinstance(step, BaseException):
+            raise step
+        if isinstance(step, Delay):
+            time.sleep(step.seconds)
+            text = step.text
+        else:
+            text = step
+        return LLMResponse(
+            text=text,
+            input_tokens=None,
+            output_tokens=None,
+            latency_s=time.perf_counter() - start,
+        )

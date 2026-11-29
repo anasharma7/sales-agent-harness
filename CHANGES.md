@@ -1,0 +1,83 @@
+# CHANGES: decision log
+
+One entry per stage: what changed, why, how it was verified, and one line to say aloud.
+Source of truth for scope: `../docs/prd-sales-agent-harness.md`.
+
+## Stage 0: Decisions for tonight's skeleton (2026-11-29)
+
+Agreed in planning Q&A before writing code.
+
+| Topic | Decision | Why | Rejected alternative |
+|---|---|---|---|
+| Who opens | The agent speaks first | Like a rep opening a booked call; every buyer line answers an agent line, which the reveal gate needs | Buyer opens with a fixed line |
+| Turn numbering | Every line is a turn. Odd = agent, even = buyer. Limit 16 | "run · turn n" points to exactly one line | One exchange = one turn (citations need "turn 3, buyer") |
+| Buyer output | JSON every turn: `{"say", "decision"}` | The outcome comes from data the buyer produces, never from the agent's claim; bad JSON is testable | Plain text + end tag; a separate decision call |
+| Failures | 1 retry, then end cleanly as `ended_error` | Matches the PRD's "fails twice" rule; never hangs | 2 retries; no retry on bad output |
+| Blame | Record `failed_by` = agent or buyer | Agent failures count against the agent; buyer failures are harness bugs (excluded and re-run) | Treat every error as a harness failure |
+| Scope tonight | Runner only; buyers get cover lines only | Small and finishable; gate and leak check plug in Tuesday | Add a leak check tonight |
+| Fake demo | Scripted conversation per buyer, labeled FAKE | Deterministic and believable for Monday | Generic placeholder lines |
+| Status vs. outcome | Separate fields | A crash can never look like a lost sale | One combined field |
+| Git | Local commits only, when Ana says | Ana controls what leaves the laptop | Push to GitHub tonight |
+
+## Stage 1: Project setup (2026-11-29)
+
+**What:** `pyproject.toml`, `src/harness/__init__.py`, `src/harness/cli.py` (placeholder), `tests/test_smoke.py`, `.gitignore`.
+
+**Why:**
+- `uv` + `pyproject.toml`: one tool for the Python version, the virtual environment, dependencies and running commands (like npm + nvm). `uv run <cmd>` always runs inside the project's `.venv`.
+- `src/` layout: tests import the installed package, not loose files, so packaging mistakes show up early.
+- `[project.scripts] harness = "harness.cli:main"` makes `harness` a real command (like `"bin"` in package.json).
+- `pytest-timeout` with `timeout = 5`: any test running over 5 s fails. That's our proof that nothing hangs.
+- The CLI is deliberately thin. The code shape (library, service or app job) is decided Monday, so logic goes in library modules, not the CLI.
+
+**How verified:**
+```
+uv sync              -> installed pytest 9.2.0, pytest-timeout 2.4.0, pyyaml 6.0.4
+uv run pytest -v     -> 2 passed in 0.01s
+uv run harness       -> "harness 0.1.0: skeleton (no commands yet)"
+```
+
+**Explain it in one line:** "It's a standard Python package managed by uv, with a `harness` command, and a 5-second limit on every test so a hang shows up as a failure."
+
+## Stage 2: Scenario and buyer personas (2026-11-29)
+
+**What:** `scenario.yaml`, `personas/{dana_reyes_cfo,marcus_lee_vp_finops,jordan_kim_ap_manager}.yaml`, `src/harness/personas.py`, `tests/test_personas.py`.
+
+**Why:**
+- Buyers are **data, not code**. One YAML file per buyer holds name, role, voice and secret facts. The prompt, transcript and report all read from the same `Persona` object, which meets the "same name, role and voice everywhere" requirement.
+- Each secret is split into **facts**, and each fact has a `cover_line` (what the buyer says while it's locked) and an `unlock_hint` (what the agent must ask about). The reveal gate uses `unlock_hint` on Tuesday; tonight it's only stored.
+- `@dataclass(frozen=True)`: like a Java `record`. It's read-only, so nothing can change a buyer's name mid-run.
+- `yaml.safe_load`, not `yaml.load`: it builds only plain data, so a YAML file can't create arbitrary Python objects.
+- The loader **fails loudly** with the file name and field, because a half-loaded persona would silently corrupt every run.
+
+**Assumption (synthetic data):** the PRD gives one cover line and one "earned by asking about" entry per buyer. I split each buyer's into one per fact. The PRD's cover line goes on the first fact; I wrote the second fact's cover line and unlock hint. Easy to change in the YAML.
+
+**How verified:**
+```
+uv run pytest -v   -> 9 passed in 0.43s (7 new persona tests + 2 smoke)
+```
+New tests: all 3 PRD buyers load with the right name and role; every fact has a cover line and unlock hint, and the cover line doesn't repeat the secret; personas are read-only; a missing field or cover line raises `PersonaError` naming the field; duplicate persona IDs are rejected; the scenario loads.
+
+**Explain it in one line:** "Each buyer is one validated data file, and its secret is split into facts with a safe cover line, so code can later decide exactly which facts the buyer may say."
+
+## Stage 3: Data model and FakeLLM (2026-11-29)
+
+**What:** `src/harness/models.py`, `src/harness/llm.py`, `tests/test_llm.py`.
+
+**Why:**
+- **`models.py`** holds the shared data shapes: `Turn`, `Transcript`, `Message`, `LLMResponse`, plus fixed choice lists (`Speaker`, `RunStatus`, `Outcome`, `ErrorKind`). `StrEnum` values behave like plain strings, so they'll go straight into JSON and SQLite later.
+- **Status and outcome are separate fields.** `status` says whether the harness ran cleanly; `outcome` says what the buyer decided. `outcome` is `None` when the run errored, so a crash can't count as a lost sale. `failed_by`, `error_kind` and `error_turn` say who broke, how, and where.
+- **Tokens can be `None`** (unknown). We never estimate. Tuesday's cost table shows "unknown" for these.
+- **`LLMClient` is a `Protocol`:** like a Java interface, but any class with a matching `complete(system, messages)` method fits, without writing `implements`. Every model call (agent, buyer, later the judge) goes through it, so switching providers means changing one file.
+- **`FakeLLM`** replays a script, one step per call: a string (reply), an exception (raised) or `Delay` (sleeps, then replies). It records every prompt it receives, so tests can check what a buyer was told. If the code makes more calls than scripted, it raises `FakeScriptExhausted` with a clear message instead of silently returning something. It reports no tokens rather than fake ones.
+- A **lock** protects the step counter because the runner (stage 5) makes calls from worker threads.
+
+**How verified:**
+```
+uv run pytest -v   -> 17 passed in 0.10s (8 new FakeLLM/model tests)
+```
+
+**Explain it in one line:** "Every model call goes through one interface, and in tests that interface is a scripted fake that can reply, crash or stall on cue, so every failure path is reproducible offline."
+
+## Git (2026-11-29)
+Ana asked to push to GitHub. The remote `anasharma7/sales-agent-harness` was checked first: **private** and empty. Local branch renamed `master` -> `main`. One commit per stage.

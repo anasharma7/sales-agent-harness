@@ -129,3 +129,28 @@ The PRD's 5 runner tests: normal end (`meeting_booked` on turn 4, order A,B,A,B,
 Extra: recovery after one failure (`attempts == 2`); `retries=0`; empty agent output blamed on the agent; a broken agent caught by the safety net (`failed_by=None`); across a full 16-turn run the buyer's prompt never contains a locked fact; bad settings rejected up front.
 
 **Explain it in one line:** "The runner is plain code that decides who speaks and when it ends; every model call gets a stopwatch and one retry, and any failure ends the run cleanly with who, how and which turn, so it can't hang or crash."
+
+## Stage 7: `harness run --fake` (2026-11-29)
+
+**What:** `src/harness/fake_scripts.py`, `src/harness/cli.py` (real commands), `tests/test_cli.py`, `tests/test_smoke.py` (updated for the help output).
+
+**Why:**
+- **One hand-written conversation per buyer** (6 lines each), replayed by `FakeLLM`. The real runner, buyer JSON parsing and agent checks all run exactly as they would with live models. Planned outcomes: Dana → `follow_up` (budget is "under review"), Marcus → `meeting_booked`, Jordan → `meeting_booked` (enthusiastic, but the agent never learned Jordan can't sign: the trap the reveal gate will expose Tuesday).
+- **Buyer lines stick to cover lines.** A test checks that no fake buyer line contains a hidden fact.
+- **Clearly labeled FAKE.** The banner says it shows the plumbing, not agent quality. The script is fixed, so `--agent` changes the agent's name and prompt but not its lines.
+- **The command line stays thin.** It parses flags, wires the library pieces together and prints. `format_transcript()` takes name and role from the persona record (`persona.label`), the same source as the buyer's prompt.
+- **Exit codes:** 0 for a clean run (completed or turn limit), 1 for `ended_error`, 2 for usage errors. Scripts and CI can tell them apart.
+- **Tokens show "unknown"** because the fake reports none. We never fill in a number.
+- **Without `--fake`**, the command says real models arrive Tuesday and exits with 2 instead of pretending.
+- Printing the transcript to the terminal is the command's job. The "no full text" rule applies to logs and traces, which come later.
+
+**How verified:**
+```
+uv run pytest -q                 -> 63 passed in 0.43s (11 new CLI tests)
+uv run harness run --fake        -> 6-turn Dana Reyes (CFO) conversation; status completed, outcome follow_up, exit 0
+uv run harness run --fake --persona marcus_lee_vp_finops --agent pitch_first
+                                 -> status completed, outcome meeting_booked
+```
+CLI tests: every persona has a script; fake buyer lines reveal no fact; all 3 buyers × 2 agents print the banner, buyer label, numbered turns, `completed`, the expected outcome and `Tokens: unknown`; `--max-turns 2` → `ended_turn_limit` / `no_decision`; real mode returns 2; unknown persona rejected.
+
+**Explain it in one line:** "`harness run --fake` plays a full conversation through the real runner with scripted models, so anyone can see the whole pipeline work offline in one command."

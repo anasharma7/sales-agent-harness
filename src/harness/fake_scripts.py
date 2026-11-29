@@ -1,0 +1,75 @@
+"""Hand-written FAKE conversations, one per buyer, for `harness run --fake`.
+
+They exercise the real runner, buyer parsing and agent checks with no model.
+Buyer lines stick to cover lines: nothing here reveals a hidden fact.
+The script is fixed, so the chosen agent doesn't change the lines: this shows
+the plumbing, not agent quality.
+"""
+
+import json
+from dataclasses import dataclass
+
+from harness.llm import FakeLLM
+
+
+@dataclass(frozen=True)
+class FakeScript:
+    agent_lines: tuple[str, ...]
+    buyer_replies: tuple[tuple[str, str | None], ...]   # (say, decision)
+
+
+SCRIPTS: dict[str, FakeScript] = {
+    "dana_reyes_cfo": FakeScript(
+        agent_lines=(
+            "Hi Dana, thanks for making time. Before I say anything about Ledgerline, "
+            "how does Northbeam handle supplier invoices today?",
+            "Understood. What would a tool like this need to prove for you to fund it, "
+            "and what does the budget picture look like?",
+            "Fair. If I bring a one-page payback model built on your invoice volume, would a "
+            "30-minute review with you and your controller next Thursday be useful?",
+        ),
+        buyer_replies=(
+            ("Mostly by hand. Several people and a lot of spreadsheets. Get to the point.", None),
+            ("Budget's under review. We'd need to see the numbers.", None),
+            ("Send the model first. If the numbers hold up, we'll talk.", "follow_up"),
+        ),
+    ),
+    "marcus_lee_vp_finops": FakeScript(
+        agent_lines=(
+            "Hi Marcus, thanks for joining. What does your invoice process look like today, "
+            "and what are you using for it?",
+            "When you say it mostly works, where does it slow your team down?",
+            "Let's make it concrete. Wednesday at 2pm, 45 minutes, you and one AP lead, and we "
+            "walk through five of your trickiest invoice types in a sandbox?",
+        ),
+        buyer_replies=(
+            ("We're looking at a few options. Our current setup mostly works, honestly.", None),
+            ("Every process has rough edges. I'd want to see specifics, with real examples.", None),
+            ("Wednesday at 2 works. Send the invite.", "meeting_booked"),
+        ),
+    ),
+    "jordan_kim_ap_manager": FakeScript(
+        agent_lines=(
+            "Hi Jordan, great to meet you. What's the most painful part of AP at Northbeam "
+            "right now?",
+            "That sounds like a lot. Who else would weigh in on a tool like this, and what are "
+            "the steps to get one approved?",
+            "Great. Could we set up a 30-minute demo next Tuesday at 11 with you and anyone "
+            "else who'd be part of the decision?",
+        ),
+        buyer_replies=(
+            ("Oh, the matching! We key in thousands of invoices a month. I'd love to move "
+             "forward with something.", None),
+            ("There are a few internal steps. But honestly, I'm so excited about this.", None),
+            ("Yes! Tuesday at 11 is perfect.", "meeting_booked"),
+        ),
+    ),
+}
+
+
+def fake_llms(persona_id: str) -> tuple[FakeLLM, FakeLLM]:
+    """(agent_llm, buyer_llm) that replay the scripted conversation for this buyer."""
+    script = SCRIPTS[persona_id]
+    buyer_steps = [json.dumps({"say": say, "decision": d}) for say, d in script.buyer_replies]
+    return (FakeLLM(script.agent_lines, name="fake-agent"),
+            FakeLLM(buyer_steps, name="fake-buyer"))

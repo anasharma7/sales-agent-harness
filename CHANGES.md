@@ -154,3 +154,31 @@ uv run harness run --fake --persona marcus_lee_vp_finops --agent pitch_first
 CLI tests: every persona has a script; fake buyer lines reveal no fact; all 3 buyers × 2 agents print the banner, buyer label, numbered turns, `completed`, the expected outcome and `Tokens: unknown`; `--max-turns 2` → `ended_turn_limit` / `no_decision`; real mode returns 2; unknown persona rejected.
 
 **Explain it in one line:** "`harness run --fake` plays a full conversation through the real runner with scripted models, so anyone can see the whole pipeline work offline in one command."
+
+## Stage 8: README and wrap-up (2026-11-29)
+
+**What:** `README.md` (quick start, how a conversation runs, scenario and buyers, code map, PRD requirement status, exit codes).
+
+**Why:** the PRD deliverable is "a repo that runs with one command, plus a README". The README states plainly what isn't built yet, so nobody mistakes the skeleton for the full harness.
+
+**How verified (fresh clone of the repo into a temporary folder):**
+```
+uv sync                      -> ok
+uv run pytest -q             -> 63 passed in 0.47s
+uv run harness run --fake    -> completed / follow_up, 6 turns
+uv run harness run           -> "Real models aren't connected yet..." exit 2
+```
+
+### Tonight's skeleton: done against the PRD's "done when"
+- Tests pass on Ana's laptop: **63 passed**, run 3+ times with the same result.
+- One fake conversation prints end to end: **yes**, for all 3 buyers × 2 agents.
+
+### Next (Tuesday, after Monday's alignment)
+1. A real provider in `llm.py` (needs keys and a model choice: PRD open question 3), with provider-reported tokens.
+2. Reveal gate before the buyer turn and leak check after it (hooks marked in `runner.py`).
+3. Cost table (dated prices; "unknown" when missing), then the scorer on Wednesday.
+
+### Questions this skeleton raises for Monday
+- Code shape (PRD Q1): the core is plain library functions, so a CLI, service or app job can all call `run_conversation()`.
+- Is a 16-line turn limit right for a discovery call, or should it vary by buyer?
+- Jordan's fake run ends `meeting_booked` with a buyer who can't sign. Should "meeting with someone who can't buy" count lower than a meeting with a decision-maker? (Affects the ready bar.)

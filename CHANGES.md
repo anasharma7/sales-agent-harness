@@ -104,3 +104,28 @@ Key new tests: locked fact text never appears in the buyer prompt, and only the 
 **Known limit:** the buyer's past lines go back to it as plain text (its `say`), not JSON. If a real model drifts away from JSON because of that, it shows up as `bad_output`, and we'll tune the prompt on Tuesday.
 
 **Explain it in one line:** "The buyer is only ever told the facts the agent has earned, the agent is only told public facts, and both sides' replies are validated before they enter the transcript."
+
+## Stage 5: Conversation runner + runner tests (2026-11-29)
+
+Plan stages 5 (runner) and 6 (its tests) were done together: the tests are how the runner is verified.
+
+**What:** `src/harness/runner.py`, `tests/test_runner.py`; `Transcript.error_detail` added to `models.py`.
+
+**Why:**
+- **Code owns the conversation.** `run_conversation()` calls the agent on odd turns and the buyer on even turns. It ends with `completed` when the buyer returns a decision, or `ended_turn_limit` + `no_decision` at turn 16. Models only write lines.
+- **Every call is wrapped:** `call_with_retry()` → `run_with_timeout()`. Failures are sorted into three kinds: `timeout`, `bad_output` (`BadOutputError`) or `exception` (anything else). One retry, then `ended_error` with `failed_by`, `error_kind`, `error_turn` and a short `error_detail`. Turns before the failure are kept as evidence. `Turn.attempts = 2` shows where a retry rescued a call.
+- **Changed from the plan: a daemon thread instead of `ThreadPoolExecutor`.** Python can't kill a thread, so a timed-out call keeps running. A pool's worker threads block program exit until they finish; a daemon thread doesn't, so a call that never returns still can't hang `harness`. Real provider clients will also set their own HTTP timeout, so the abandoned call gives up too.
+- **Safety net:** any unexpected error in our own code is caught, and the run ends as `ended_error` with `failed_by = None`, meaning a harness bug, not the agent's or buyer's fault. Bad settings (`max_turns=0` and so on) raise `ValueError` before the run starts, since they're programmer errors and not run failures.
+- **History is snapshotted** (`tuple(turns)`) before each call, so a model sees only what has already happened.
+- **Tuesday hooks** are marked in the code: the reveal gate goes before the buyer call; the leak check goes after the buyer's reply.
+- `error_detail` holds an error type and message, never transcript text, so it's safe for logs later.
+
+**How verified:**
+```
+uv run pytest -v tests/test_runner.py   -> 11 passed in 0.28s
+uv run pytest -q   (run 3 times)        -> 52 passed in 0.36s, each time
+```
+The PRD's 5 runner tests: normal end (`meeting_booked` on turn 4, order A,B,A,B, no extra model calls); turn limit (16 turns, `no_decision`); model error (agent fails twice on turn 3 → `ended_error`, `failed_by=agent`, outcome `None`); timeout (buyer `Delay(1.0)` with a 0.1 s limit → `timeout` on turn 2, finished in under 0.6 s); garbage output (non-JSON, then empty `say` → `bad_output`, `failed_by=buyer`).
+Extra: recovery after one failure (`attempts == 2`); `retries=0`; empty agent output blamed on the agent; a broken agent caught by the safety net (`failed_by=None`); across a full 16-turn run the buyer's prompt never contains a locked fact; bad settings rejected up front.
+
+**Explain it in one line:** "The runner is plain code that decides who speaks and when it ends; every model call gets a stopwatch and one retry, and any failure ends the run cleanly with who, how and which turn, so it can't hang or crash."

@@ -77,3 +77,4 @@ class Transcript:
     failed_by: Speaker | None = None     # set only for ENDED_ERROR
     error_kind: ErrorKind | None = None
     error_turn: int | None = None
+    error_detail: str | None = None      # short reason, e.g. "TimeoutError: 20.0s"; never transcript text

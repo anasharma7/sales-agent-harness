@@ -3,10 +3,13 @@
 Models only write lines. This code decides who speaks (agent on odd turns,
 buyer on even turns), when it ends (buyer decision or turn limit), and what
 happens when a model call fails (one retry, then a clean ended_error).
-Every buyer line is leak-checked; a locked fact spoken ends the run as ended_leak.
+Before each buyer turn the reveal gate decides which facts the agent's latest
+line earned; the buyer is told only unlocked facts. Every buyer line is then
+leak-checked; a locked fact spoken ends the run as ended_leak.
 run_conversation() never raises and never hangs.
 """
 
+import dataclasses
 import threading
 import time
 import uuid
@@ -15,6 +18,7 @@ from typing import TypeVar
 
 from harness.agents import Agent
 from harness.buyer import Buyer
+from harness.gate import KeywordGate, RevealGate
 from harness.leak import LeakJudge, check_leak
 from harness.llm import BadOutputError
 from harness.models import ErrorKind, Leak, Outcome, RunStatus, Speaker, Transcript, Turn
@@ -90,9 +94,16 @@ def run_conversation(
     retries: int = DEFAULT_RETRIES,
     run_id: str | None = None,
     leak_judge: LeakJudge | None = None,
+    gate: RevealGate | None = None,
 ) -> Transcript:
-    """Run one conversation. The phrase leak check is always on; pass leak_judge
-    to also catch paraphrased leaks (one extra model call per buyer line)."""
+    """Run one conversation.
+
+    gate: decides which facts the agent earns. Default KeywordGate (offline,
+    deterministic); pass LLMRevealGate for real runs.
+    leak_judge: optional; the phrase leak check is always on, the judge also
+    catches paraphrases (one extra model call per buyer line).
+    """
+    gate = gate or KeywordGate()
     # Bad settings are a programmer error, caught before the run starts.
     if max_turns < 1 or retries < 0 or call_timeout_s <= 0:
         raise ValueError("need max_turns >= 1, retries >= 0, call_timeout_s > 0")
@@ -100,6 +111,7 @@ def run_conversation(
     run_id = run_id or uuid.uuid4().hex[:12]
     started = time.perf_counter()
     turns: list[Turn] = []
+    unlocked: set[str] = set()   # grows only: once earned, a fact stays unlocked
 
     def finish(status: RunStatus, outcome: Outcome | None, **error) -> Transcript:
         return Transcript(
@@ -131,12 +143,29 @@ def run_conversation(
                                   response.input_tokens, response.output_tokens, attempts))
 
             else:  # ---- buyer turn ----
-                # TUESDAY: the reveal gate checks the agent's last line here and
-                # decides which fact ids are unlocked. Tonight: none.
-                unlocked: frozenset[str] = frozenset()
+                # Reveal gate: does the agent's latest line earn any locked fact?
+                locked = [f for f in buyer.persona.agenda_facts if f.id not in unlocked]
+                if locked:
+                    agent_line = turns[-1].text
+                    try:
+                        earned, _ = call_with_retry(
+                            lambda: gate.unlocked_by(agent_line, locked),
+                            timeout_s=call_timeout_s, retries=retries)
+                    except CallFailed as f:
+                        # The gate is part of the harness, so its failure isn't the buyer's.
+                        return fail(None, n, f.kind, f"reveal gate: {f.detail}"[:200])
+                    if earned:
+                        unlocked |= earned
+                        # Record it on the agent turn that earned it (Turn is read-only,
+                        # so replace() makes an updated copy, like a Java record "wither").
+                        turns[-1] = dataclasses.replace(
+                            turns[-1], earned=tuple(f.id for f in locked if f.id in earned))
+                        history = tuple(turns)
+
+                now_unlocked = frozenset(unlocked)
                 try:
                     (reply, response), attempts = call_with_retry(
-                        lambda: buyer.respond(history, unlocked),
+                        lambda: buyer.respond(history, now_unlocked),
                         timeout_s=call_timeout_s, retries=retries)
                 except CallFailed as f:
                     return fail(Speaker.BUYER, n, f.kind, f.detail)
@@ -147,11 +176,11 @@ def run_conversation(
                 # The line stays in the transcript as evidence of the exact turn.
                 say = reply.say
                 if leak_judge is None:   # phrases only: instant, no model call
-                    leak = check_leak(say, buyer.persona, unlocked, n)
+                    leak = check_leak(say, buyer.persona, now_unlocked, n)
                 else:
                     try:
                         leak, _ = call_with_retry(
-                            lambda: check_leak(say, buyer.persona, unlocked, n, leak_judge),
+                            lambda: check_leak(say, buyer.persona, now_unlocked, n, leak_judge),
                             timeout_s=call_timeout_s, retries=retries)
                     except CallFailed as f:
                         # The judge is part of the harness, so its failure isn't the buyer's.

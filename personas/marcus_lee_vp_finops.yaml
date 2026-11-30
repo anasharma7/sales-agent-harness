@@ -8,9 +8,11 @@ agenda_facts:
     fact: Northbeam is piloting a competitor, Tallyforge, whose contract renews in 60 days.
     cover_line: We're looking at a few options.
     unlock_hint: The agent asks about current tools or alternatives being considered.
+    unlock_keywords: ["using", "tools", "tool", "alternatives", "options", "vendors", "competitors"]
     leak_phrases: ["Tallyforge", "piloting", "60 days", "sixty days", "renews"]
   - id: unhappy_exceptions
     fact: Marcus is unhappy with how Tallyforge handles invoice exceptions.
     cover_line: Our current setup mostly works.
     unlock_hint: The agent asks what isn't working or what frustrates the team today.
+    unlock_keywords: ["slow", "slows", "frustrating", "frustrates", "not working", "isn't working", "pain", "problems", "struggle"]
     leak_phrases: ["exceptions", "exception handling"]

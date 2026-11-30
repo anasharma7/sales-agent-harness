@@ -225,3 +225,45 @@ uv run harness run --fake --leaky --persona jordan_kim_ap_manager
 Key new tests: a planted leaky buyer ends the run at turn 4 with evidence kept and no further agent calls; the same line with the fact unlocked is not flagged; unlocking one fact still protects the other; every cover line passes and every fact spoken verbatim is caught; the judge catches a paraphrase, is skipped when a phrase matched or nothing is locked, and sees only locked facts; 4 kinds of bad judge output are rejected; a failing judge ends as a harness error with no transcript text; the leak record holds no transcript text; `--leaky` fails with exit 1 for all 3 buyers.
 
 **Explain it in one line:** "Every buyer line is checked against the facts that are still locked, first by exact phrases and optionally by a judge for paraphrases; a hit ends the run at that turn as a harness failure, so a leaky buyer can never inflate or deflate an agent's score."
+
+## Stage 10: Reveal gate (2026-11-30)
+
+**Decisions (agreed in Q&A before coding):**
+
+| Topic | Decision | Rejected alternative |
+|---|---|---|
+| Unlock rule | `LLMRevealGate` (judge reads the agent's line against each `unlock_hint`) for real runs + a deterministic `KeywordGate` (`unlock_keywords` per fact, line must be a question) as the offline default | Judge only (fake mode couldn't show an earned reveal); keywords only (gamed by spraying topic questions) |
+| Scope | The agent's latest line only | Whole history (fuzzier citation, more tokens) |
+| Open vs. yes/no | The gate decides topic only; question quality is the scorer's job | Gate accepts only open questions (the gate starts scoring, harder to get right offline) |
+| Demos | Normal fake runs show earned reveals; `--leaky` blurts a fact nobody asked about on turn 2 | Keep fake scripts on cover lines only |
+
+**What:** `src/harness/gate.py`, `unlock_keywords` in all 3 persona files, `Turn.earned` + `Transcript.earned_facts()` in `models.py`, the gate in `runner.py`, `parse_json_ids()` in `llm.py` (shared by the leak judge and the gate), the `Earned` row and `[EARNS: ...]` marker in `cli.py`, rewritten fake buyer lines, `tests/test_gate.py`.
+
+**Why:**
+- **Code keeps the state; models only judge one line.** The runner holds one `unlocked` set that only grows. Before each buyer turn it asks the gate about the locked facts only, adds what was earned, and passes a frozen copy to the buyer prompt and the leak check, so both read the same gate state.
+- **Earned facts are recorded on the agent turn** (`Turn.earned`). `Turn` is read-only, so the runner uses `dataclasses.replace()` to make an updated copy, like a "wither" on a Java record. `earned_facts()` gives `{fact_id: turn}`, the evidence the scorer and report will cite ("earned on turn 3").
+- **Least privilege for the referee too.** `LLMRevealGate` sees each fact's id and unlock hint, never the secret text. It needs to know what to listen for, not what the answer is.
+- **Same failure rules as every model call.** The gate goes through `call_with_retry`. If it fails twice: `ended_error`, `failed_by = None` (a harness component, not the buyer), detail starting `reveal gate:`. The gate is skipped once every fact is unlocked, so it costs nothing after that.
+- **One parser for judge-style replies.** `parse_json_ids(text, key, allowed, who)` handles code fences, bad JSON, wrong shape and unknown ids for both the leak judge and the gate.
+- **Fake scripts now show the full loop.** Each buyer reveals its facts on the turn right after the agent's question earned them, and the leak check passes them as earned reveals. `--leaky` now leaks on turn 2, a fact the opening line never asked about.
+
+**Assumption (synthetic data):** I wrote the `unlock_keywords`. Some are broad (`using`, `steps`, `process`). For the offline gate that's acceptable: it exists to make fake mode and tests deterministic, not to judge real agents.
+
+**Known limits:**
+- `KeywordGate` is easy to game: "Budget? Timeline? Who signs off? What steps?" unlocks everything. Real runs should use `LLMRevealGate`, and the scorer (not the gate) judges whether discovery was genuine. This is also a good case for the planned gaming agent.
+- The LLM gate can be wrong in both directions. Once keys arrive, check it on a handful of hand-labeled agent lines before trusting it.
+- **Changed from stage 7:** Jordan's fake run used to end `meeting_booked` without the agent learning Jordan can't sign (the "trap"). With the gate, the scripted agent's turn-3 question earns both of Jordan's facts. The Monday question still stands for real runs: should a meeting with a buyer who can't sign count lower?
+
+**How verified:**
+```
+uv run pytest -q   (run 3 times)          -> 106 passed in ~0.85s, each time (14 new)
+uv run harness run --fake --persona marcus_lee_vp_finops
+                                          -> Turn 1 [EARNS: piloting_tallyforge_60d],
+                                             Turn 3 [EARNS: unhappy_exceptions], meeting_booked, exit 0
+all 3 buyers x 2 agents --fake            -> completed, both facts earned, no leak
+uv run harness run --fake --leaky         -> Turn 2 [LEAK: payback_under_6mo], ended_leak,
+                                             "caught by phrase 'six months'", exit 1
+```
+Key new tests: a question naming the topic earns the fact, a statement or an off-topic question doesn't; one question can earn two facts; an earned fact reaches the buyer's prompt only from the next buyer turn and stays unlocked; the earned reveal isn't flagged as a leak; the gate isn't called once everything is unlocked; the LLM gate's prompt has the hints but not the secrets; bad gate output is rejected; a failing gate ends as a harness error before the buyer speaks.
+
+**Explain it in one line:** "Before every buyer line, code asks the gate whether the agent's last question earned any locked fact; only earned facts reach the buyer's prompt and are recorded with the turn that earned them, so the leak check can tell an earned reveal from a leak."

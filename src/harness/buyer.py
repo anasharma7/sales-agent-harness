@@ -1,8 +1,8 @@
 """The simulated buyer: builds its prompt and checks its replies.
 
 Least privilege: a locked fact's text is never put in the prompt. The model
-can't leak what it was never told. Tonight nothing is unlocked; on Tuesday the
-reveal gate will pass in the ids of facts the agent has earned.
+can't leak what it was never told. The reveal gate (gate.py) passes in the
+ids of facts the agent has earned; only those reach the prompt.
 """
 
 import json

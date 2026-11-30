@@ -36,7 +36,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S,
                      help="seconds allowed per model call")
     run.add_argument("--leaky", action="store_true",
-                     help="fake buyer blurts a locked fact on turn 4, to show the leak check")
+                     help="fake buyer blurts a fact nobody asked about on turn 2, to show the leak check")
     return parser
 
 
@@ -48,7 +48,8 @@ def format_transcript(t: Transcript, persona: Persona) -> str:
         retry = "  [retried]" if turn.attempts > 1 else ""
         leak = (f"  [LEAK: {t.leak.fact_id}]"
                 if t.leak is not None and t.leak.turn == turn.n else "")
-        head = f"Turn {turn.n} · {who}:{retry}{leak}"
+        earned = f"  [EARNS: {', '.join(turn.earned)}]" if turn.earned else ""
+        head = f"Turn {turn.n} · {who}:{retry}{earned}{leak}"
         lines.append(head)
         lines.append(textwrap.fill(turn.text, width=88,
                                    initial_indent="    ", subsequent_indent="    "))
@@ -63,6 +64,9 @@ def format_summary(t: Transcript) -> str:
         ("Turns", len(t.turns)),
         ("Elapsed", f"{t.elapsed_s:.2f}s"),
     ]
+    earned = t.earned_facts()
+    rows.append(("Earned", ", ".join(f"{fid} (turn {n})" for fid, n in earned.items())
+                 if earned else "none"))
     if t.leak:
         how = f"phrase '{t.leak.phrase}'" if t.leak.phrase else "judge"
         rows += [("Leak", f"locked fact '{t.leak.fact_id}' spoken on turn {t.leak.turn} "

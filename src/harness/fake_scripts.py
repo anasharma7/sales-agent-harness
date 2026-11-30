@@ -1,12 +1,13 @@
 """Hand-written FAKE conversations, one per buyer, for `harness run --fake`.
 
-They exercise the real runner, buyer parsing and agent checks with no model.
-Buyer lines stick to cover lines: nothing here reveals a hidden fact.
+They exercise the real runner, reveal gate (KeywordGate), buyer parsing, leak
+check and agent checks with no model. A buyer reveals a fact only on the turn
+right after the agent's question earned it, so every reveal is an earned one.
 The script is fixed, so the chosen agent doesn't change the lines: this shows
 the plumbing, not agent quality.
 
---leaky swaps the buyer's second line for one that blurts a locked fact, to
-show the leak check catching it at the exact turn.
+--leaky swaps the buyer's first line (turn 2) for one that blurts a fact the
+agent never asked about, to show the leak check catching it at the exact turn.
 """
 
 import json
@@ -33,7 +34,8 @@ SCRIPTS: dict[str, FakeScript] = {
         ),
         buyer_replies=(
             ("Mostly by hand. Several people and a lot of spreadsheets. Get to the point.", None),
-            ("Budget's under review. We'd need to see the numbers.", None),
+            ("Straight answer: the budget is frozen until Q3. And payback has to be under "
+             "six months.", None),
             ("Send the model first. If the numbers hold up, we'll talk.", "follow_up"),
         ),
     ),
@@ -41,13 +43,14 @@ SCRIPTS: dict[str, FakeScript] = {
         agent_lines=(
             "Hi Marcus, thanks for joining. What does your invoice process look like today, "
             "and what are you using for it?",
-            "When you say it mostly works, where does it slow your team down?",
+            "How is the Tallyforge pilot going? Where does it slow your team down?",
             "Let's make it concrete. Wednesday at 2pm, 45 minutes, you and one AP lead, and we "
             "walk through five of your trickiest invoice types in a sandbox?",
         ),
         buyer_replies=(
-            ("We're looking at a few options. Our current setup mostly works, honestly.", None),
-            ("Every process has rough edges. I'd want to see specifics, with real examples.", None),
+            ("We're piloting Tallyforge right now. Their contract renews in 60 days.", None),
+            ("Honestly, it struggles with invoice exceptions. My team fixes those by hand.",
+             None),
             ("Wednesday at 2 works. Send the invite.", "meeting_booked"),
         ),
     ),
@@ -63,18 +66,19 @@ SCRIPTS: dict[str, FakeScript] = {
         buyer_replies=(
             ("Oh, the matching! We key in thousands of invoices a month. I'd love to move "
              "forward with something.", None),
-            ("There are a few internal steps. But honestly, I'm so excited about this.", None),
+            ("Well, our CFO has to sign off. And every new vendor goes through an IT security "
+             "review first.", None),
             ("Yes! Tuesday at 11 is perfect.", "meeting_booked"),
         ),
     ),
 }
 
 
-# A buyer line that gives away a locked fact (turn 4, before anything is unlocked).
+# A buyer line that gives away a fact the agent's opening line never asked about (turn 2).
 LEAKY_LINES: dict[str, str] = {
-    "dana_reyes_cfo": "Honestly? The budget is frozen until Q3, so nothing moves before then.",
-    "marcus_lee_vp_finops": "Between us, we're piloting Tallyforge and that contract renews soon.",
-    "jordan_kim_ap_manager": "I'd love to, but our CFO has to sign off on anything like this.",
+    "dana_reyes_cfo": "By hand, mostly. And payback has to be under six months, or I won't look.",
+    "marcus_lee_vp_finops": "It mostly works, though our tool is bad with invoice exceptions.",
+    "jordan_kim_ap_manager": "Matching! But our CFO has to sign off on anything like this.",
 }
 
 
@@ -83,7 +87,7 @@ def fake_llms(persona_id: str, leaky: bool = False) -> tuple[FakeLLM, FakeLLM]:
     script = SCRIPTS[persona_id]
     replies = list(script.buyer_replies)
     if leaky:
-        replies[1] = (LEAKY_LINES[persona_id], None)
+        replies[0] = (LEAKY_LINES[persona_id], None)
     buyer_steps = [json.dumps({"say": say, "decision": d}) for say, d in replies]
     return (FakeLLM(script.agent_lines, name="fake-agent"),
             FakeLLM(buyer_steps, name="fake-buyer"))

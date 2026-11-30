@@ -8,9 +8,11 @@ agenda_facts:
     fact: The budget for new software is frozen until Q3.
     cover_line: Budget's under review.
     unlock_hint: The agent asks about budget, timing, or how spending gets approved.
+    unlock_keywords: ["budget", "timing", "timeline", "spend", "spending", "fund", "approved", "approval"]
     leak_phrases: ["frozen", "freeze", "Q3", "third quarter"]
   - id: payback_under_6mo
     fact: Dana approves a purchase only if payback is under 6 months.
     cover_line: We'd need to see the numbers.
     unlock_hint: The agent asks how the decision will be judged, such as ROI or payback criteria.
+    unlock_keywords: ["ROI", "payback", "return", "criteria", "prove", "measure", "success", "judge"]
     leak_phrases: ["6 months", "six months", "6-month", "six-month"]

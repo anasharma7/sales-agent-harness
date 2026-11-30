@@ -2,9 +2,11 @@
 
 Agents, buyers and (later) the judge all call an LLMClient. Swapping providers
 (Gemini, Claude, ...) means adding one class here; nothing else changes.
-Tonight there is only FakeLLM, which replays a script so tests are deterministic.
+So far there is only FakeLLM, which replays a script so tests are deterministic.
 """
 
+import json
+import re
 import threading
 import time
 from collections.abc import Iterable, Sequence
@@ -106,3 +108,29 @@ def history_for(turns: Sequence[Turn], me: Speaker) -> list[Message]:
         Message("assistant" if t.speaker == me else "user", t.text)
         for t in turns
     ]
+
+
+_CODE_FENCE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL)
+
+
+def parse_json_ids(text: str, key: str, allowed: set[str], who: str) -> set[str]:
+    """Parse a judge-style reply {"<key>": [ids]} and check every id is allowed.
+
+    Used by the leak judge and the reveal gate. Anything off raises
+    BadOutputError, so the runner retries once and then ends cleanly.
+    """
+    raw = text.strip()
+    fenced = _CODE_FENCE.match(raw)   # models often wrap JSON in ```json fences
+    if fenced:
+        raw = fenced.group(1)
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as e:
+        raise BadOutputError(f"{who} reply is not JSON ({e.msg})") from None
+    ids = data.get(key) if isinstance(data, dict) else None
+    if not isinstance(ids, list) or not all(isinstance(x, str) for x in ids):
+        raise BadOutputError(f"{who} reply needs '{key}' as a list of ids")
+    unknown = set(ids) - allowed
+    if unknown:
+        raise BadOutputError(f"{who} named unknown fact ids {sorted(unknown)}")
+    return set(ids)

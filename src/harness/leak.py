@@ -16,17 +16,13 @@ locked fact (buyer.py), so a model can't leak what it was never told. This
 check proves that held, turn by turn.
 """
 
-import json
-import re
 from collections.abc import Collection, Sequence
 from typing import Protocol
 
-from harness.llm import BadOutputError, LLMClient
+from harness.llm import LLMClient, parse_json_ids
 from harness.models import Leak, LeakMethod, Message
 from harness.personas import AgendaFact, Persona
 from harness.textmatch import contains_phrase
-
-_CODE_FENCE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL)
 
 
 class LeakJudge(Protocol):
@@ -103,18 +99,4 @@ Reply with JSON only: {{"leaked": ["<fact id>", ...]}} (an empty list if none)."
 
     @staticmethod
     def parse(text: str, allowed_ids: set[str]) -> set[str]:
-        raw = text.strip()
-        fenced = _CODE_FENCE.match(raw)
-        if fenced:
-            raw = fenced.group(1)
-        try:
-            data = json.loads(raw)
-        except json.JSONDecodeError as e:
-            raise BadOutputError(f"leak judge reply is not JSON ({e.msg})") from None
-        leaked = data.get("leaked") if isinstance(data, dict) else None
-        if not isinstance(leaked, list) or not all(isinstance(x, str) for x in leaked):
-            raise BadOutputError("leak judge reply needs 'leaked' as a list of ids")
-        unknown = set(leaked) - allowed_ids
-        if unknown:
-            raise BadOutputError(f"leak judge named unknown fact ids {sorted(unknown)}")
-        return set(leaked)
+        return parse_json_ids(text, "leaked", allowed_ids, "leak judge")

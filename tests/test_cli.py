@@ -15,12 +15,12 @@ def test_every_buyer_has_a_fake_script():
     assert set(SCRIPTS) == set(load_personas())
 
 
-def test_fake_buyer_lines_reveal_no_hidden_fact():
-    personas = load_personas()
-    for pid, script in SCRIPTS.items():
-        for say, _ in script.buyer_replies:
-            for fact in personas[pid].agenda_facts:
-                assert fact.fact.lower() not in say.lower()
+# Which facts each fake conversation earns, and on which agent turn.
+EXPECTED_EARNED = {
+    "dana_reyes_cfo": {"budget_frozen_q3": 3, "payback_under_6mo": 3},
+    "marcus_lee_vp_finops": {"piloting_tallyforge_60d": 1, "unhappy_exceptions": 3},
+    "jordan_kim_ap_manager": {"no_budget_authority": 3, "it_security_review": 3},
+}
 
 
 @pytest.mark.parametrize("persona_id", sorted(EXPECTED_OUTCOME))
@@ -38,6 +38,9 @@ def test_fake_run_prints_full_conversation(capsys, persona_id, agent):
     assert "Status:     completed" in out
     assert f"Outcome:    {EXPECTED_OUTCOME[persona_id]}" in out
     assert "Tokens:     unknown" in out
+    for fact_id, turn in EXPECTED_EARNED[persona_id].items():
+        assert f"{fact_id} (turn {turn})" in out          # earned, shown in the summary
+    assert "LEAK" not in out
 
 
 def test_short_turn_limit_shows_no_decision(capsys):
@@ -64,7 +67,7 @@ def test_leaky_fake_run_is_caught_and_fails(capsys, persona_id):
     persona = load_personas()[persona_id]
 
     assert code == 1                                  # a leak fails the test
-    assert f"Turn 4 · {persona.label}:  [LEAK:" in out
+    assert f"Turn 2 · {persona.label}:  [LEAK:" in out
     assert "Status:     ended_leak" in out
     assert "buyer leaked: run excluded" in out
-    assert "spoken on turn 4" in out
+    assert "spoken on turn 2" in out

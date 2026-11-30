@@ -121,7 +121,8 @@ def run(dana, scenario):
 
 
 def test_planted_leaky_buyer_ends_the_run_at_that_turn(run):
-    t, agent, _ = run(["Hi Dana.", "What's the budget picture?", "never used"],
+    # The agent never asks about budget, so the gate keeps the fact locked.
+    t, agent, _ = run(["Hi Dana.", "How do invoices flow today?", "never used"],
                       [say("Go on."), say("Honestly, budget's frozen until Q3.")])
 
     assert t.status is RunStatus.ENDED_LEAK
@@ -145,7 +146,7 @@ def test_clean_run_is_not_flagged(run):
 
 
 def test_runner_uses_the_judge_for_paraphrases(run):
-    t, _, _ = run(["Hi Dana.", "What's the budget picture?"],
+    t, _, _ = run(["Hi Dana.", "How do invoices flow today?"],
                   [say("Go on."), say("No new spend until after summer.")],
                   leak_judge=judge_says([], [FROZEN]))
     assert t.status is RunStatus.ENDED_LEAK

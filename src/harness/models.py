@@ -81,6 +81,7 @@ class Turn:
     input_tokens: int | None
     output_tokens: int | None
     attempts: int = 1          # 2 means the first call failed and the retry worked
+    earned: tuple[str, ...] = ()  # agent turns only: fact ids this line unlocked (reveal gate)
 
 
 @dataclass(frozen=True)
@@ -97,3 +98,7 @@ class Transcript:
     error_turn: int | None = None
     error_detail: str | None = None      # short reason, e.g. "TimeoutError: 20.0s"; never transcript text
     leak: Leak | None = None             # set only for ENDED_LEAK
+
+    def earned_facts(self) -> dict[str, int]:
+        """Fact id -> the agent turn that earned it. Evidence the scorer and report cite."""
+        return {fid: t.n for t in self.turns for fid in t.earned}

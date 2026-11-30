@@ -96,4 +96,4 @@ Real model providers aren't connected yet: `harness run` without `--fake` says s
 
 ## Design decisions
 
-Every decision, with the alternative we rejected and how it was verified, is in [`CHANGES.md`](CHANGES.md). The product spec is the PRD (kept outside this repo).
+Every decision, with the alternative we rejected and how it was verified, is in [`CHANGES.md`](CHANGES.md). The product spec is the PRD in [`docs/prd.md`](docs/prd.md). Earlier related work (the Panel Roleplay prototype) is in [`prior-work/`](prior-work/panel-roleplay/).

@@ -6,6 +6,14 @@ from harness.models import Speaker, Turn
 from harness.personas import load_personas, load_scenario
 
 
+@pytest.fixture(autouse=True)
+def isolated_db(tmp_path, monkeypatch):
+    """Every test gets its own database file, so tests never touch data/harness.db."""
+    path = tmp_path / "harness.db"
+    monkeypatch.setenv("HARNESS_DB", str(path))
+    return path
+
+
 @pytest.fixture
 def scenario():
     return load_scenario()

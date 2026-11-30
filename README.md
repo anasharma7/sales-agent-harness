@@ -20,7 +20,13 @@ Options:
 uv run harness run --fake --persona marcus_lee_vp_finops --agent pitch_first
 uv run harness run --fake --max-turns 2      # see the turn limit end a run
 uv run harness run --fake --leaky            # buyer blurts a fact nobody asked about: caught at turn 2, exit 1
+uv run harness show <run_id>                 # print a saved run
+uv run harness purge --dry-run               # count runs older than 30 days (drop --dry-run to delete)
 ```
+
+Every run is saved to `data/harness.db` (SQLite, git-ignored). Use `--no-save` to skip, or `--db PATH` / `HARNESS_DB` to use another file.
+
+```bash```
 
 Personas: `dana_reyes_cfo`, `marcus_lee_vp_finops`, `jordan_kim_ap_manager`. Agents: `pitch_first`, `discovery_first`.
 
@@ -46,6 +52,18 @@ Plain code runs the conversation; models only write lines.
 **Leak check, two layers** (`leak.py`):
 - **Phrases (always on, deterministic):** each fact lists `leak_phrases` in its YAML (Dana's frozen budget: `frozen`, `freeze`, `Q3`, `third quarter`). A whole-word, case-insensitive match on a *locked* fact is a leak; on an unlocked fact it's an earned reveal. The loader rejects a phrase that appears in any cover line (or none that appears in its own fact), so the safe line can never be flagged.
 - **Judge (optional, for paraphrases):** one model call per buyer line returns `{"leaked": [fact ids]}` for the locked facts only. Runs only when phrases found nothing. Off until real models are connected; tested now with `FakeLLM`. If it fails twice, the run ends as a harness `ended_error`, not a buyer failure.
+
+## Where data lives
+
+`store.py` is the only module that writes SQL. Three tables:
+
+| Table | Holds | Rules |
+|---|---|---|
+| `runs` | one row per conversation: agent, buyer, status, outcome, error and leak fields, `suite_id` | A run and its turns are saved in one transaction; saving the same `run_id` twice is refused |
+| `turns` | every line with its text, latency, tokens (`NULL` = not reported) and the facts it earned | Full conversation text lives here, never in logs |
+| `scores` | one row per run, skill and `scorer_version`, with the turns it cites | **Append-only** (the database blocks `UPDATE`); every cited turn must exist; score 0–3. Re-scoring adds a new version next to the old one |
+
+**Retention:** `harness purge` deletes runs older than 30 days, with their turns and scores (`ON DELETE CASCADE`). The SQL avoids SQLite-only column types, so moving to Postgres means changing `store.py` only (the append-only trigger and `PRAGMA` lines are marked as SQLite-specific).
 
 ## Scenario and buyers
 
@@ -74,9 +92,10 @@ src/harness/
   gate.py              reveal gate: KeywordGate (offline) and LLMRevealGate
   leak.py              check_leak(): phrase layer + optional LLMLeakJudge for paraphrases
   textmatch.py         whole-word, case-insensitive phrase matching
+  store.py             SQLite store: runs, turns, append-only scores, purge
   fake_scripts.py      scripted FAKE conversations, one per buyer
   cli.py               `harness` command (thin wrapper)
-tests/                 106 tests, all with FakeLLM
+tests/                 127 tests, all with FakeLLM and temp databases
 CHANGES.md             decision log: what, why, how verified, per stage
 ```
 
@@ -89,10 +108,10 @@ CHANGES.md             decision log: what, why, how verified, per stage
 | 3. Code owns the conversation, never hangs | **Done:** normal end, turn limit, model error, timeout and garbage-output tests |
 | 4. Per-skill scores + outcome | Outcome from the buyer's decision: done. Scorer: Wednesday |
 | 5. Report | Not started |
-| 6. Re-scoring with a dry run | Not started |
+| 6. Re-scoring with a dry run | **Storage ready:** scores are append-only with a `scorer_version`, so a new version sits next to the old one. The `rescore` command and dry-run diff come with the scorer |
 | 7. Cost and time | Latency per call and elapsed time per run are recorded. Tokens are `None` until real providers report them; no price table yet |
-| 8. Leaks fail the test; safe logging | **Leak detection done:** phrase layer + optional judge; a planted leaky buyer is flagged at the exact turn and the run ends `ended_leak` (exit 1). Logging: not started. `error_detail` and the leak record never hold transcript text |
-| 9. Deterministic tests | **Done so far:** 106 tests, offline, no API key. Scoring and re-scoring tests come with that code |
+| 8. Leaks fail the test; safe logging | **Leak detection done:** phrase layer + optional judge; a planted leaky buyer is flagged at the exact turn and the run ends `ended_leak` (exit 1). Transcripts live only in the store, with 30-day retention and `harness purge`. Structured logging: not started. `error_detail` and the leak record never hold transcript text |
+| 9. Deterministic tests | **Done so far:** 127 tests, offline, no API key. Scoring and re-scoring tests come with that code |
 
 Real model providers aren't connected yet: `harness run` without `--fake` says so and exits with code 2.
 

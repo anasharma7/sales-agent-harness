@@ -267,3 +267,41 @@ uv run harness run --fake --leaky         -> Turn 2 [LEAK: payback_under_6mo], e
 Key new tests: a question naming the topic earns the fact, a statement or an off-topic question doesn't; one question can earn two facts; an earned fact reaches the buyer's prompt only from the next buyer turn and stays unlocked; the earned reveal isn't flagged as a leak; the gate isn't called once everything is unlocked; the LLM gate's prompt has the hints but not the secrets; bad gate output is rejected; a failing gate ends as a harness error before the buyer speaks.
 
 **Explain it in one line:** "Before every buyer line, code asks the gate whether the agent's last question earned any locked fact; only earned facts reach the buyer's prompt and are recorded with the turn that earned them, so the leak check can tell an earned reveal from a leak."
+
+## Stage 11: Transcript store (2026-11-30)
+
+**Decisions (agreed in Q&A before coding):**
+
+| Topic | Decision | Rejected alternative |
+|---|---|---|
+| DB access | Standard-library `sqlite3` with plain, portable SQL, all in `store.py` | SQLAlchemy (big dependency and its own concepts to defend) |
+| Scores table | Created now, append-only, keyed by `(run_id, scorer_version, skill)` | Design it with the scorer (re-score design decided later, under time pressure) |
+| Retention | `harness purge --older-than 30 [--dry-run]` now | Build it with logging |
+| CLI | `harness run` saves by default (`--no-save` to skip; `--db` / `HARNESS_DB` to choose the file) | Save only with `--save` |
+
+**What:** `src/harness/store.py`; `show` and `purge` commands and saving in `cli.py`; an autouse `isolated_db` fixture in `tests/conftest.py`; `data/` and `*.db` in `.gitignore`; `tests/test_store.py`.
+
+**Why:**
+- **One module owns the SQL.** Callers use `save_transcript`, `load_run`, `list_runs`, `add_scores`, `scores_for` and `purge`. Moving to nSpire's Postgres (if that's what staging uses; unconfirmed) means changing this file. The SQLite-only lines are the `PRAGMA foreign_keys` call and the trigger syntax, both marked.
+- **Three tables.** `runs` (one row per conversation, including error and leak fields and a `suite_id` for grouping a test suite), `turns` (full text, latency, tokens, `earned` as a JSON list), `scores`.
+- **All or nothing.** `with self.conn:` is Python's transaction block: it commits if the block finishes and rolls back on any error, like try/commit/catch/rollback in JDBC. A run is never saved without its turns, and a batch of scores is never half-saved.
+- **Append-only scores, enforced twice.** The API has no update method, and a database trigger aborts any `UPDATE` on `scores`. Re-scoring writes a new `scorer_version`; the old rows stay, which is what the dry-run diff (old score → new score) will compare.
+- **Citations are checked at the door.** `add_scores` refuses a score that cites no turns or a turn that doesn't exist in its run. A `CHECK` constraint keeps scores in 0–3. This makes "every score must cite real turns" a storage rule, not just a scorer promise.
+- **Unknown stays unknown.** Tokens the provider didn't report are stored as `NULL` and come back as `None`.
+- **Exact round trip.** `load_transcript()` rebuilds the same frozen `Transcript`, enums included; tests compare with `==`, which for dataclasses checks every field.
+- **Timestamps** are ISO 8601 UTC text in one fixed format, so comparing text sorts like comparing times (used by `purge` and ordering). Tests pass `created_at` / `now` in, so retention is tested without waiting 30 days.
+- **Tests never touch `data/harness.db`.** An autouse fixture points `HARNESS_DB` at a temp file for every test (`monkeypatch.setenv`).
+
+**Not in this stage:** structured logging (no logs exist yet), the scorer, the `rescore` command. The store is ready for them.
+
+**How verified:**
+```
+uv run pytest -q   (run 3 times)            -> 127 passed in ~1.2s, each time (21 new)
+harness run --fake --persona marcus_lee_vp_finops --db <tmp>  -> "Saved run ba6b4a9eef43 to <tmp>"
+harness run --fake --leaky --db <tmp>       -> saved; `harness show <id>` reprints it with [LEAK: payback_under_6mo]
+harness purge --dry-run --db <tmp>          -> "Would delete 0 run(s) older than 30 days"
+sqlite3 <tmp>                               -> 2 runs (completed/meeting_booked, ended_leak/payback_under_6mo), 8 turns
+```
+Key new tests: completed, leaked and errored runs round-trip exactly; a duplicate run is refused with nothing half-written; `list_runs` filters and orders oldest first; scores read back; a score citing a missing turn (or none) is refused and the whole batch is dropped; out-of-range scores and unknown runs are refused; a v2 re-score sits beside v1; the same version can't be written twice; the database itself blocks `UPDATE`; purge removes old runs with their turns and scores, and its dry run deletes nothing; the CLI saves by default, `--no-save` writes nothing, `show` reprints a saved run.
+
+**Explain it in one line:** "Every run is saved to SQLite through one module; scores are append-only by version and must cite turns that exist, so re-scoring never overwrites history, and old transcripts are purged after 30 days."

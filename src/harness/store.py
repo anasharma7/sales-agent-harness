@@ -1,0 +1,262 @@
+"""Transcript store: runs, turns and scores in one SQLite file.
+
+The only module that writes SQL. Everything else calls these methods, so
+moving to Postgres later means changing this file, not its callers. The SQL
+is kept portable (no SQLite-only column types); the SQLite-specific bits are
+marked.
+
+Rules:
+- Full conversation text lives here, never in logs.
+- Scores are append-only: rows are added with a scorer_version and never
+  updated, so re-scoring adds a new version next to the old one.
+- Every score must cite turns that exist in its run.
+- Retention: purge() deletes runs older than N days, with their turns and scores.
+"""
+
+import json
+import os
+import sqlite3
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from harness.models import (ErrorKind, Leak, LeakMethod, Outcome, RunStatus, Speaker,
+                            Transcript, Turn)
+from harness.personas import REPO_ROOT
+
+DEFAULT_DB_PATH = REPO_ROOT / "data" / "harness.db"
+RETENTION_DAYS = 30
+MIN_SCORE, MAX_SCORE = 0, 3
+
+SCHEMA = f"""
+CREATE TABLE IF NOT EXISTS runs (
+    run_id        TEXT PRIMARY KEY,
+    created_at    TEXT NOT NULL,          -- ISO 8601 UTC, e.g. 2026-11-30T10:00:00+00:00
+    suite_id      TEXT,                   -- groups the runs of one test suite (NULL = single run)
+    agent_name    TEXT NOT NULL,
+    persona_id    TEXT NOT NULL,
+    status        TEXT NOT NULL,
+    outcome       TEXT,
+    elapsed_s     REAL NOT NULL,
+    failed_by     TEXT,
+    error_kind    TEXT,
+    error_turn    INTEGER,
+    error_detail  TEXT,
+    leak_fact_id  TEXT,
+    leak_turn     INTEGER,
+    leak_method   TEXT,
+    leak_phrase   TEXT
+);
+
+CREATE TABLE IF NOT EXISTS turns (
+    run_id         TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
+    n              INTEGER NOT NULL,
+    speaker        TEXT NOT NULL,
+    text           TEXT NOT NULL,
+    latency_s      REAL NOT NULL,
+    input_tokens   INTEGER,               -- NULL = provider didn't report it; never estimated
+    output_tokens  INTEGER,
+    attempts       INTEGER NOT NULL,
+    earned         TEXT NOT NULL,         -- JSON list of fact ids this agent turn unlocked
+    PRIMARY KEY (run_id, n)
+);
+
+CREATE TABLE IF NOT EXISTS scores (
+    run_id          TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
+    scorer_version  TEXT NOT NULL,
+    skill           TEXT NOT NULL,
+    score           INTEGER NOT NULL CHECK (score BETWEEN {MIN_SCORE} AND {MAX_SCORE}),
+    evidence_turns  TEXT NOT NULL,        -- JSON list of turn numbers the score cites
+    rationale       TEXT NOT NULL,
+    created_at      TEXT NOT NULL,
+    PRIMARY KEY (run_id, scorer_version, skill)
+);
+
+CREATE INDEX IF NOT EXISTS runs_created_at ON runs (created_at);
+CREATE INDEX IF NOT EXISTS runs_suite ON runs (suite_id);
+
+-- Append-only scores, enforced by the database too (SQLite trigger syntax).
+CREATE TRIGGER IF NOT EXISTS scores_append_only
+BEFORE UPDATE ON scores
+BEGIN
+    SELECT RAISE(ABORT, 'scores are append-only: add a new scorer_version instead');
+END;
+"""
+
+
+class StoreError(ValueError):
+    """A write was refused: duplicate run, bad score, or a citation that doesn't exist."""
+
+
+@dataclass(frozen=True)
+class StoredRun:
+    transcript: Transcript
+    created_at: datetime
+    suite_id: str | None
+
+
+@dataclass(frozen=True)
+class ScoreRow:
+    """One skill's score for one run, from one scorer version."""
+    run_id: str
+    scorer_version: str
+    skill: str
+    score: int
+    evidence_turns: tuple[int, ...]
+    rationale: str
+
+
+def default_db_path() -> Path:
+    """HARNESS_DB overrides the default (tests point it at a temp folder)."""
+    return Path(os.environ.get("HARNESS_DB", DEFAULT_DB_PATH))
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _iso(dt: datetime) -> str:
+    # One fixed format, always UTC, so text comparison sorts like time comparison.
+    return dt.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+class Store:
+    """Open with `with Store(path) as store:`; the connection closes at the end."""
+
+    def __init__(self, path: Path | str | None = None):
+        self.path = Path(path) if path is not None else default_db_path()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(self.path)
+        self.conn.execute("PRAGMA foreign_keys = ON")   # SQLite: enforce REFERENCES / CASCADE
+        self.conn.executescript(SCHEMA)
+
+    def __enter__(self) -> "Store":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+    def close(self) -> None:
+        self.conn.close()
+
+    # ---- runs ------------------------------------------------------------
+    def save_transcript(self, t: Transcript, *, suite_id: str | None = None,
+                        created_at: datetime | None = None) -> None:
+        """Save a run and all its turns in one transaction (all or nothing)."""
+        leak = t.leak
+        try:
+            with self.conn:   # commits on success, rolls back on any error
+                self.conn.execute(
+                    "INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (t.run_id, _iso(created_at or _now()), suite_id, t.agent_name,
+                     t.persona_id, t.status, t.outcome, t.elapsed_s, t.failed_by,
+                     t.error_kind, t.error_turn, t.error_detail,
+                     leak.fact_id if leak else None, leak.turn if leak else None,
+                     leak.method if leak else None, leak.phrase if leak else None))
+                self.conn.executemany(
+                    "INSERT INTO turns VALUES (?,?,?,?,?,?,?,?,?)",
+                    [(t.run_id, x.n, x.speaker, x.text, x.latency_s, x.input_tokens,
+                      x.output_tokens, x.attempts, json.dumps(list(x.earned)))
+                     for x in t.turns])
+        except sqlite3.IntegrityError as e:
+            raise StoreError(f"run {t.run_id} not saved: {e}") from None
+
+    def load_run(self, run_id: str) -> StoredRun:
+        row = self.conn.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+        if row is None:
+            raise KeyError(f"no run {run_id!r} in {self.path}")
+        return self._to_stored_run(row)
+
+    def load_transcript(self, run_id: str) -> Transcript:
+        return self.load_run(run_id).transcript
+
+    def list_runs(self, *, suite_id: str | None = None, agent_name: str | None = None,
+                  persona_id: str | None = None) -> list[StoredRun]:
+        """Runs oldest first, optionally filtered. Each filter left as None matches all."""
+        rows = self.conn.execute(
+            """SELECT * FROM runs
+               WHERE (? IS NULL OR suite_id = ?)
+                 AND (? IS NULL OR agent_name = ?)
+                 AND (? IS NULL OR persona_id = ?)
+               ORDER BY created_at, run_id""",
+            (suite_id, suite_id, agent_name, agent_name, persona_id, persona_id)).fetchall()
+        return [self._to_stored_run(r) for r in rows]
+
+    def _to_stored_run(self, row: tuple) -> StoredRun:
+        (run_id, created_at, suite_id, agent_name, persona_id, status, outcome, elapsed_s,
+         failed_by, error_kind, error_turn, error_detail,
+         leak_fact_id, leak_turn, leak_method, leak_phrase) = row
+        turns = tuple(
+            Turn(n=n, speaker=Speaker(speaker), text=text, latency_s=latency_s,
+                 input_tokens=in_tok, output_tokens=out_tok, attempts=attempts,
+                 earned=tuple(json.loads(earned)))
+            for (n, speaker, text, latency_s, in_tok, out_tok, attempts, earned)
+            in self.conn.execute(
+                """SELECT n, speaker, text, latency_s, input_tokens, output_tokens,
+                          attempts, earned
+                   FROM turns WHERE run_id = ? ORDER BY n""", (run_id,)))
+        leak = (Leak(fact_id=leak_fact_id, turn=leak_turn, method=LeakMethod(leak_method),
+                     phrase=leak_phrase) if leak_fact_id is not None else None)
+        transcript = Transcript(
+            run_id=run_id, agent_name=agent_name, persona_id=persona_id, turns=turns,
+            status=RunStatus(status), outcome=Outcome(outcome) if outcome else None,
+            elapsed_s=elapsed_s, failed_by=Speaker(failed_by) if failed_by else None,
+            error_kind=ErrorKind(error_kind) if error_kind else None,
+            error_turn=error_turn, error_detail=error_detail, leak=leak)
+        return StoredRun(transcript, datetime.fromisoformat(created_at), suite_id)
+
+    # ---- scores (append-only) --------------------------------------------
+    def add_scores(self, rows: Iterable[ScoreRow]) -> None:
+        """Append score rows in one transaction. Refuses (and saves none) if any row
+        cites a turn that doesn't exist, is out of range, or repeats a
+        (run, scorer_version, skill) that's already stored."""
+        rows = list(rows)
+        try:
+            with self.conn:
+                for r in rows:
+                    turn_numbers = {n for (n,) in self.conn.execute(
+                        "SELECT n FROM turns WHERE run_id = ?", (r.run_id,))}
+                    if not turn_numbers:
+                        raise StoreError(f"no run {r.run_id!r} (or it has no turns)")
+                    missing = sorted(set(r.evidence_turns) - turn_numbers)
+                    if not r.evidence_turns or missing:
+                        raise StoreError(
+                            f"{r.skill} score for {r.run_id} must cite existing turns; "
+                            f"missing {missing}" if missing else
+                            f"{r.skill} score for {r.run_id} cites no turns")
+                    self.conn.execute(
+                        "INSERT INTO scores VALUES (?,?,?,?,?,?,?)",
+                        (r.run_id, r.scorer_version, r.skill, r.score,
+                         json.dumps(list(r.evidence_turns)), r.rationale, _iso(_now())))
+        except sqlite3.IntegrityError as e:
+            raise StoreError(f"scores not saved: {e}") from None
+
+    def scores_for(self, run_id: str, scorer_version: str | None = None) -> list[ScoreRow]:
+        rows = self.conn.execute(
+            """SELECT run_id, scorer_version, skill, score, evidence_turns, rationale
+               FROM scores
+               WHERE run_id = ? AND (? IS NULL OR scorer_version = ?)
+               ORDER BY scorer_version, skill""",
+            (run_id, scorer_version, scorer_version)).fetchall()
+        return [ScoreRow(run_id, ver, skill, score, tuple(json.loads(ev)), why)
+                for (run_id, ver, skill, score, ev, why) in rows]
+
+    # ---- retention ---------------------------------------------------------
+    def purge(self, older_than_days: int = RETENTION_DAYS, *, dry_run: bool = False,
+              now: datetime | None = None) -> int:
+        """Delete runs created more than N days ago, with their turns and scores.
+        Returns how many runs were (or, with dry_run, would be) deleted."""
+        if older_than_days < 1:
+            raise ValueError("older_than_days must be at least 1")
+        cutoff = _iso((now or _now()) - timedelta(days=older_than_days))
+        (count,) = self.conn.execute(
+            "SELECT COUNT(*) FROM runs WHERE created_at < ?", (cutoff,)).fetchone()
+        if not dry_run and count:
+            with self.conn:
+                self.conn.execute("DELETE FROM runs WHERE created_at < ?", (cutoff,))
+        return count
+
+    def counts(self) -> dict[str, int]:
+        return {table: self.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                for table in ("runs", "turns", "scores")}

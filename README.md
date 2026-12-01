@@ -12,6 +12,7 @@ Needs Python 3.12+ and [uv](https://docs.astral.sh/uv/). No API key and no netwo
 uv sync                      # install into .venv
 uv run harness run --fake    # play one scripted conversation end to end
 uv run pytest                # run the test suite (offline, deterministic)
+uv run pytest -m live        # opt-in: one real Gemini call per model (needs GEMINI_API_KEY in .env)
 ```
 
 Options:
@@ -53,6 +54,31 @@ Plain code runs the conversation; models only write lines.
 - **Phrases (always on, deterministic):** each fact lists `leak_phrases` in its YAML (Dana's frozen budget: `frozen`, `freeze`, `Q3`, `third quarter`). A whole-word, case-insensitive match on a *locked* fact is a leak; on an unlocked fact it's an earned reveal. The loader rejects a phrase that appears in any cover line (or none that appears in its own fact), so the safe line can never be flagged.
 - **Judge (optional, for paraphrases):** one model call per buyer line returns `{"leaked": [fact ids]}` for the locked facts only. Runs only when phrases found nothing. Off until real models are connected; tested now with `FakeLLM`. If it fails twice, the run ends as a harness `ended_error`, not a buyer failure.
 
+## Models and cost
+
+All model calls go to the **Gemini API free tier** (Google AI Studio key in `.env` as `GEMINI_API_KEY`; `.env` is git-ignored).
+
+| Role | Model |
+|---|---|
+| Agents and buyers | `gemini-3.5-flash-lite` |
+| Judge: scorer, reveal gate, leak check | `gemini-3.8-flash` |
+
+**The judge is the same model family as the agents and buyers.** A judge from another family would reduce the risk of it favoring text written the way it writes; we accept that risk because no other key is available, and the memo says so.
+
+**Free-tier data:** Google may use free-tier prompts and responses to improve its products. All data in this repo is made up.
+
+`GeminiLLM` (`llm.py`) calls Google's Interactions API (`POST /v1beta/interactions`, `Api-Revision: 2026-05-20`) over plain HTTPS:
+- **One call at a time** across the whole process, rate-limit waits included.
+- **Backoff** on 429 and 5xx or a network error: Google's `Retry-After` if sent, else 2 s doubling to 60 s; up to 6 attempts and never past 270 s in total, then a clear `GeminiError`. Bad requests (400/401/403/404) fail at once. Real runs must give the runner a per-call timeout above that (`GEMINI_RUNNER_TIMEOUT_S` = 300 s).
+- **Real token counts** from each response: input, output and thinking. A missing count stays unknown; it's never estimated.
+
+**Cost** = those token counts × Gemini's **paid** prices from a dated table (`pricing.py`, read from aistudio.google.com/docs/pricing on 2026-11-30), priced for the date of the run. Thinking tokens are billed at the output price. We run on the free tier, so $0 is actually billed; the figure shows what the paid tier would cost. Unknown tokens or an unpriced model show "unknown", never a partial total.
+
+| Model | Input / 1M tokens | Output (incl. thinking) / 1M |
+|---|---|---|
+| `gemini-3.8-flash` | $0.75 to 2026-12-31, then $1.50 | $3.75 to 2026-12-31, then $7.50 |
+| `gemini-3.5-flash-lite` | $0.30 | $2.50 |
+
 ## Where data lives
 
 `store.py` is the only module that writes SQL. Three tables:
@@ -84,7 +110,7 @@ scenario.yaml          the shared sales situation
 personas/*.yaml        one file per buyer: identity, voice, facts + cover lines + unlock hints/keywords + leak phrases
 src/harness/
   models.py            data shapes: Turn, Transcript, RunStatus, Outcome, ErrorKind
-  llm.py               the single doorway for model calls: LLMClient, FakeLLM, history_for
+  llm.py               the single doorway for model calls: LLMClient, FakeLLM, GeminiLLM
   personas.py          load and validate personas and the scenario
   buyer.py             buyer prompt (cover lines only) + JSON reply validation
   agents.py            Agent interface, PromptAgent, the two PRD agent prompts
@@ -93,9 +119,11 @@ src/harness/
   leak.py              check_leak(): phrase layer + optional LLMLeakJudge for paraphrases
   textmatch.py         whole-word, case-insensitive phrase matching
   store.py             SQLite store: runs, turns, append-only scores, purge
+  pricing.py           dated Gemini paid-price table, cost_usd()
+  env.py               reads .env into the environment (real environment wins)
   fake_scripts.py      scripted FAKE conversations, one per buyer
   cli.py               `harness` command (thin wrapper)
-tests/                 127 tests, all with FakeLLM and temp databases
+tests/                 158 offline tests (FakeLLM, fake HTTP transport, temp databases) + 2 opt-in live
 CHANGES.md             decision log: what, why, how verified, per stage
 ```
 
@@ -109,11 +137,11 @@ CHANGES.md             decision log: what, why, how verified, per stage
 | 4. Per-skill scores + outcome | Outcome from the buyer's decision: done. Scorer: Wednesday |
 | 5. Report | Not started |
 | 6. Re-scoring with a dry run | **Storage ready:** scores are append-only with a `scorer_version`, so a new version sits next to the old one. The `rescore` command and dry-run diff come with the scorer |
-| 7. Cost and time | Latency per call and elapsed time per run are recorded. Tokens are `None` until real providers report them; no price table yet |
+| 7. Cost and time | **Per call done:** real input/output/thinking tokens and latency (rate-limit waits counted separately) from Gemini; dated paid-price table; cost per run in the summary. Judge-call cost per run and per-suite totals come with real runs |
 | 8. Leaks fail the test; safe logging | **Leak detection done:** phrase layer + optional judge; a planted leaky buyer is flagged at the exact turn and the run ends `ended_leak` (exit 1). Transcripts live only in the store, with 30-day retention and `harness purge`. Structured logging: not started. `error_detail` and the leak record never hold transcript text |
-| 9. Deterministic tests | **Done so far:** 127 tests, offline, no API key. Scoring and re-scoring tests come with that code |
+| 9. Deterministic tests | **Done so far:** 158 tests, offline, no API key. Scoring and re-scoring tests come with that code |
 
-Real model providers aren't connected yet: `harness run` without `--fake` says so and exits with code 2.
+The Gemini client is built and tested, but `harness run` doesn't use it yet (next step: first real conversations). Without `--fake` it says so and exits with code 2.
 
 ## Exit codes
 

@@ -140,7 +140,8 @@ def run_conversation(
                 except CallFailed as f:
                     return fail(Speaker.AGENT, n, f.kind, f.detail)
                 turns.append(Turn(n, Speaker.AGENT, text, response.latency_s,
-                                  response.input_tokens, response.output_tokens, attempts))
+                                  response.input_tokens, response.output_tokens, attempts,
+                                  thought_tokens=response.thought_tokens, model=response.model))
 
             else:  # ---- buyer turn ----
                 # Reveal gate: does the agent's latest line earn any locked fact?
@@ -170,7 +171,8 @@ def run_conversation(
                 except CallFailed as f:
                     return fail(Speaker.BUYER, n, f.kind, f.detail)
                 turns.append(Turn(n, Speaker.BUYER, reply.say, response.latency_s,
-                                  response.input_tokens, response.output_tokens, attempts))
+                                  response.input_tokens, response.output_tokens, attempts,
+                                  thought_tokens=response.thought_tokens, model=response.model))
 
                 # Leak check, before the decision: a leak on the last line still counts.
                 # The line stays in the transcript as evidence of the exact turn.

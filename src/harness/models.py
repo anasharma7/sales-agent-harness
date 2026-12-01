@@ -68,7 +68,10 @@ class LLMResponse:
     text: str
     input_tokens: int | None
     output_tokens: int | None
-    latency_s: float
+    latency_s: float               # wall time for the whole call, including rate-limit waits
+    thought_tokens: int | None = None  # hidden "thinking" tokens; billed at the output price
+    model: str | None = None       # the model that answered (None for FakeLLM); used for pricing
+    wait_s: float = 0.0            # part of latency_s spent waiting out rate limits
 
 
 @dataclass(frozen=True)
@@ -82,6 +85,8 @@ class Turn:
     output_tokens: int | None
     attempts: int = 1          # 2 means the first call failed and the retry worked
     earned: tuple[str, ...] = ()  # agent turns only: fact ids this line unlocked (reveal gate)
+    thought_tokens: int | None = None
+    model: str | None = None
 
 
 @dataclass(frozen=True)

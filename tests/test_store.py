@@ -209,3 +209,29 @@ def test_purge_command_dry_run(capsys, isolated_db):
     assert main(["purge", "--dry-run"]) == 0
     assert "Would delete 0 run(s) older than 30 days" in capsys.readouterr().out
     assert main(["purge", "--older-than", "0"]) == 2
+
+
+# ---- real-model fields and migration ------------------------------------------------------
+def test_thinking_tokens_and_model_round_trip(store, completed):
+    import dataclasses
+    real = dataclasses.replace(completed, turns=tuple(
+        dataclasses.replace(x, input_tokens=40, output_tokens=9, thought_tokens=3,
+                            model="gemini-3.5-flash-lite") for x in completed.turns))
+    store.save_transcript(real)
+    back = store.load_transcript("run_ok")
+    assert back == real
+    assert back.turns[0].thought_tokens == 3 and back.turns[0].model == "gemini-3.5-flash-lite"
+
+
+def test_database_from_an_older_version_gets_the_new_columns(tmp_path, completed):
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)   # the turns table as stage 11 created it
+    old.executescript("""
+        CREATE TABLE turns (run_id TEXT NOT NULL, n INTEGER NOT NULL, speaker TEXT NOT NULL,
+            text TEXT NOT NULL, latency_s REAL NOT NULL, input_tokens INTEGER,
+            output_tokens INTEGER, attempts INTEGER NOT NULL, earned TEXT NOT NULL,
+            PRIMARY KEY (run_id, n));""")
+    old.close()
+    with Store(path) as s:
+        s.save_transcript(completed)
+        assert s.load_transcript("run_ok") == completed

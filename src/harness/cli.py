@@ -7,6 +7,7 @@ here could be called from any of them.
 import argparse
 import sys
 import textwrap
+from datetime import date
 from pathlib import Path
 
 from harness import __version__
@@ -15,6 +16,7 @@ from harness.buyer import Buyer
 from harness.fake_scripts import SCRIPTS, fake_llms
 from harness.models import RunStatus, Speaker, Transcript
 from harness.personas import Persona, load_personas, load_scenario
+from harness.pricing import PRICES_RETRIEVED, cost_usd, total_cost_usd
 from harness.runner import DEFAULT_MAX_TURNS, DEFAULT_TIMEOUT_S, run_conversation
 from harness.store import RETENTION_DAYS, Store, default_db_path
 
@@ -76,7 +78,8 @@ def format_transcript(t: Transcript, persona: Persona) -> str:
     return "\n".join(lines)
 
 
-def format_summary(t: Transcript) -> str:
+def format_summary(t: Transcript, on: date | None = None) -> str:
+    """`on` is the date the run happened, which decides the price band."""
     rows = [
         ("Status", t.status),
         ("Outcome", t.outcome or ("none (buyer leaked: run excluded)"
@@ -94,9 +97,16 @@ def format_summary(t: Transcript) -> str:
     if t.error_kind:
         rows += [("Failed by", t.failed_by or "harness"), ("Error", t.error_kind),
                  ("Error turn", t.error_turn), ("Detail", t.error_detail)]
-    tokens = [x for turn in t.turns for x in (turn.input_tokens, turn.output_tokens)]
+    tokens = [x for turn in t.turns
+              for x in (turn.input_tokens, turn.output_tokens, turn.thought_tokens)]
     rows.append(("Tokens", "unknown (not reported)" if None in tokens or not tokens
-                 else sum(tokens)))
+                 else f"{sum(tokens)} (in+out+thinking)"))
+    cost = total_cost_usd([cost_usd(turn.model, turn.input_tokens, turn.output_tokens,
+                                    turn.thought_tokens, on or date.today())
+                           for turn in t.turns])
+    rows.append(("Cost", "unknown (no tokens or price)" if cost is None else
+                 f"${cost:.6f} at Gemini paid prices (table of {PRICES_RETRIEVED}); "
+                 "free tier, so $0 billed"))
     return "\n".join(f"{label + ':':<11} {value}" for label, value in rows)
 
 
@@ -145,7 +155,7 @@ def cmd_show(args: argparse.Namespace) -> int:
     print(f"Buyer:     {persona.label}\n")
     print(format_transcript(t, persona))
     print()
-    print(format_summary(t))
+    print(format_summary(t, saved.created_at.date()))
     return 0
 
 

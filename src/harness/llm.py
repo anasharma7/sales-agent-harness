@@ -1,15 +1,21 @@
 """The single doorway for every model call.
 
-Agents, buyers and (later) the judge all call an LLMClient. Swapping providers
-(Gemini, Claude, ...) means adding one class here; nothing else changes.
-So far there is only FakeLLM, which replays a script so tests are deterministic.
+Agents, buyers and the judge all call an LLMClient. Two implementations:
+- FakeLLM replays a script, so tests are deterministic and offline.
+- GeminiLLM calls Google's Gemini API (Interactions endpoint) over plain HTTPS:
+  one call at a time, backoff on rate limits, real token counts.
+Swapping providers means adding one class here; nothing else changes.
 """
 
 import json
+import os
 import re
+import socket
 import threading
 import time
-from collections.abc import Iterable, Sequence
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
@@ -134,3 +140,178 @@ def parse_json_ids(text: str, key: str, allowed: set[str], who: str) -> set[str]
     if unknown:
         raise BadOutputError(f"{who} named unknown fact ids {sorted(unknown)}")
     return set(ids)
+
+
+# ---------------------------------------------------------------------------
+# Gemini
+# ---------------------------------------------------------------------------
+
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
+GEMINI_API_REVISION = "2026-05-20"   # pins the response format we parse
+JUDGE_MODEL = "gemini-3.8-flash"           # scorer, reveal gate, leak check
+AGENT_BUYER_MODEL = "gemini-3.5-flash-lite"
+
+RETRYABLE_STATUS = {429, 500, 502, 503, 504}   # rate limit or temporary server trouble
+
+# One call at a time across every GeminiLLM in this process: the free tier
+# rate-limits per key, so parallel calls would only trip limits faster.
+_GEMINI_LOCK = threading.Lock()
+
+# (url, headers, body, timeout_s) -> (status, headers, body). Swapped out in tests.
+Transport = Callable[[str, dict[str, str], bytes, float], tuple[int, dict[str, str], bytes]]
+
+
+class GeminiError(RuntimeError):
+    """Gemini refused the call (bad request, auth, unknown model...) or kept failing.
+    Messages carry the status and Google's error text, never the API key."""
+
+    def __init__(self, message: str, status: int | None = None, attempts: int = 1):
+        super().__init__(message)
+        self.status = status
+        self.attempts = attempts
+
+
+class MissingKeyError(GeminiError):
+    pass
+
+
+def urllib_transport(url: str, headers: dict[str, str], body: bytes,
+                     timeout_s: float) -> tuple[int, dict[str, str], bytes]:
+    request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout_s) as response:
+            return response.status, dict(response.headers), response.read()
+    except urllib.error.HTTPError as e:   # 4xx/5xx still carry headers and a JSON body
+        return e.code, dict(e.headers or {}), e.read()
+
+
+def _retry_after_s(headers: dict[str, str]) -> float | None:
+    for key, value in headers.items():
+        if key.lower() == "retry-after":
+            try:
+                return max(0.0, float(value))
+            except ValueError:
+                return None   # an HTTP-date form; fall back to our own backoff
+    return None
+
+
+def _error_text(body: bytes) -> str:
+    try:
+        err = json.loads(body).get("error", {})
+        return f"{err.get('code', '')}: {err.get('message', '')}".strip(": ")[:300]
+    except (ValueError, AttributeError):
+        return "(no error details)"
+
+
+class GeminiLLM:
+    """LLMClient for Gemini's Interactions API, stateless (store=false).
+
+    - The whole transcript is resent each call (our runner owns the history).
+    - Calls run one at a time (_GEMINI_LOCK), including any rate-limit waits.
+    - On 429/5xx or a network error: wait (Google's Retry-After if sent, else
+      base_delay_s doubling up to max_delay_s) and try again, up to
+      max_attempts, never past deadline_s in total. Then GeminiError.
+    - Tokens come from the response's usage block; missing counts stay None.
+
+    The runner's per-call timeout must be longer than deadline_s, or a call
+    waiting on quota would be mistaken for a hung model: use
+    GEMINI_RUNNER_TIMEOUT_S for real runs.
+    """
+
+    def __init__(self, model: str, api_key: str, *, timeout_s: float = 40.0,
+                 max_attempts: int = 6, base_delay_s: float = 2.0, max_delay_s: float = 60.0,
+                 deadline_s: float = 270.0, transport: Transport = urllib_transport,
+                 sleep: Callable[[float], None] = time.sleep,
+                 clock: Callable[[], float] = time.monotonic):
+        if not api_key:
+            raise MissingKeyError("no Gemini API key given")
+        self.model = model
+        self._api_key = api_key           # underscore: never printed, logged or put in errors
+        self.timeout_s, self.max_attempts = timeout_s, max_attempts
+        self.base_delay_s, self.max_delay_s, self.deadline_s = base_delay_s, max_delay_s, deadline_s
+        self._transport, self._sleep, self._clock = transport, sleep, clock
+
+    @classmethod
+    def from_env(cls, model: str, env_path=None, **kwargs) -> "GeminiLLM":
+        """Key from GEMINI_API_KEY (the real environment, else the repo's .env)."""
+        from harness.env import ENV_PATH, load_dotenv   # local import: only real runs need .env
+        load_dotenv(env_path or ENV_PATH)
+        key = os.environ.get("GEMINI_API_KEY", "").strip()
+        if not key:
+            raise MissingKeyError("GEMINI_API_KEY is not set: add it to .env (git-ignored)")
+        return cls(model, key, **kwargs)
+
+    def __repr__(self) -> str:   # keeps the key out of tracebacks and debug prints
+        return f"GeminiLLM(model={self.model!r})"
+
+    def request_body(self, system: str, messages: Sequence[Message]) -> dict:
+        if not messages:
+            raise ValueError("Gemini needs at least one message")
+        steps = [{"type": "user_input" if m.role == "user" else "model_output",
+                  "content": [{"type": "text", "text": m.content}]} for m in messages]
+        return {"model": self.model, "store": False,
+                "system_instruction": system, "input": steps}
+
+    def complete(self, system: str, messages: Sequence[Message]) -> LLMResponse:
+        body = json.dumps(self.request_body(system, messages)).encode()
+        headers = {"Content-Type": "application/json", "x-goog-api-key": self._api_key,
+                   "Api-Revision": GEMINI_API_REVISION}
+        with _GEMINI_LOCK:
+            started = self._clock()
+            waited = 0.0
+            for attempt in range(1, self.max_attempts + 1):
+                try:
+                    status, resp_headers, resp_body = self._transport(
+                        GEMINI_URL, headers, body, self.timeout_s)
+                except (urllib.error.URLError, socket.timeout, TimeoutError,
+                        ConnectionError) as e:
+                    status, resp_headers, problem = None, {}, f"network: {type(e).__name__}"
+                else:
+                    if status == 200:
+                        return self._parse(resp_body, self._clock() - started, waited)
+                    problem = f"HTTP {status} {_error_text(resp_body)}"
+                    if status not in RETRYABLE_STATUS:
+                        raise GeminiError(f"{self.model}: {problem}", status, attempt)
+
+                if attempt == self.max_attempts:
+                    break
+                delay = _retry_after_s(resp_headers)
+                if delay is None:
+                    delay = self.base_delay_s * 2 ** (attempt - 1)
+                delay = min(delay, self.max_delay_s)
+                if self._clock() - started + delay > self.deadline_s:
+                    break                   # waiting longer would blow the deadline
+                self._sleep(delay)
+                waited += delay
+            raise GeminiError(f"{self.model}: gave up after {attempt} attempt(s), "
+                              f"last {problem}", status, attempt)
+
+    def _parse(self, body: bytes, latency_s: float, waited: float) -> LLMResponse:
+        try:
+            data = json.loads(body)
+        except ValueError:
+            raise BadOutputError("Gemini reply is not JSON") from None
+        if data.get("status") != "completed":
+            raise BadOutputError(f"Gemini interaction status {data.get('status')!r}")
+        # 'thought' steps hold hidden reasoning (only a signature); the answer is in
+        # 'model_output' steps.
+        text = "".join(part.get("text", "")
+                       for step in data.get("steps", []) if step.get("type") == "model_output"
+                       for part in step.get("content", []) if part.get("type") == "text")
+        if not text.strip():
+            raise BadOutputError("Gemini returned no text")
+        usage = data.get("usage") or {}
+
+        def count(key: str) -> int | None:   # never estimate: missing stays None
+            value = usage.get(key)
+            return value if isinstance(value, int) else None
+
+        return LLMResponse(text=text, input_tokens=count("total_input_tokens"),
+                           output_tokens=count("total_output_tokens"),
+                           thought_tokens=count("total_thought_tokens"),
+                           latency_s=latency_s, model=data.get("model") or self.model,
+                           wait_s=waited)
+
+
+# Real runs: the runner's per-call timeout must exceed GeminiLLM's deadline_s.
+GEMINI_RUNNER_TIMEOUT_S = 300.0

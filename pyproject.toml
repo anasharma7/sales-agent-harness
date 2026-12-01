@@ -22,3 +22,5 @@ dev = ["pytest>=8.0", "pytest-timeout>=2.3"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 timeout = 5   # any test that runs longer than 5 s fails: proves nothing hangs
+markers = ["live: calls the real Gemini API (needs GEMINI_API_KEY); run with -m live"]
+addopts = "-m 'not live'"   # the normal suite stays offline and free

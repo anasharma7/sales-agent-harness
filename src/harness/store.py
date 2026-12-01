@@ -59,6 +59,8 @@ CREATE TABLE IF NOT EXISTS turns (
     output_tokens  INTEGER,
     attempts       INTEGER NOT NULL,
     earned         TEXT NOT NULL,         -- JSON list of fact ids this agent turn unlocked
+    thought_tokens INTEGER,               -- NULL = not reported
+    model          TEXT,                  -- model that wrote the line (NULL for fake runs); for pricing
     PRIMARY KEY (run_id, n)
 );
 
@@ -130,6 +132,16 @@ class Store:
         self.conn = sqlite3.connect(self.path)
         self.conn.execute("PRAGMA foreign_keys = ON")   # SQLite: enforce REFERENCES / CASCADE
         self.conn.executescript(SCHEMA)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Add columns that newer versions need to a database made by an older version.
+        CREATE TABLE IF NOT EXISTS never changes an existing table, so this does."""
+        have = {row[1] for row in self.conn.execute("PRAGMA table_info(turns)")}  # SQLite
+        with self.conn:
+            for column, sql_type in (("thought_tokens", "INTEGER"), ("model", "TEXT")):
+                if column not in have:
+                    self.conn.execute(f"ALTER TABLE turns ADD COLUMN {column} {sql_type}")
 
     def __enter__(self) -> "Store":
         return self
@@ -155,9 +167,12 @@ class Store:
                      leak.fact_id if leak else None, leak.turn if leak else None,
                      leak.method if leak else None, leak.phrase if leak else None))
                 self.conn.executemany(
-                    "INSERT INTO turns VALUES (?,?,?,?,?,?,?,?,?)",
+                    """INSERT INTO turns (run_id, n, speaker, text, latency_s, input_tokens,
+                                          output_tokens, attempts, earned, thought_tokens, model)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                     [(t.run_id, x.n, x.speaker, x.text, x.latency_s, x.input_tokens,
-                      x.output_tokens, x.attempts, json.dumps(list(x.earned)))
+                      x.output_tokens, x.attempts, json.dumps(list(x.earned)),
+                      x.thought_tokens, x.model)
                      for x in t.turns])
         except sqlite3.IntegrityError as e:
             raise StoreError(f"run {t.run_id} not saved: {e}") from None
@@ -190,11 +205,11 @@ class Store:
         turns = tuple(
             Turn(n=n, speaker=Speaker(speaker), text=text, latency_s=latency_s,
                  input_tokens=in_tok, output_tokens=out_tok, attempts=attempts,
-                 earned=tuple(json.loads(earned)))
-            for (n, speaker, text, latency_s, in_tok, out_tok, attempts, earned)
+                 earned=tuple(json.loads(earned)), thought_tokens=thought_tok, model=model)
+            for (n, speaker, text, latency_s, in_tok, out_tok, attempts, earned, thought_tok, model)
             in self.conn.execute(
                 """SELECT n, speaker, text, latency_s, input_tokens, output_tokens,
-                          attempts, earned
+                          attempts, earned, thought_tokens, model
                    FROM turns WHERE run_id = ? ORDER BY n""", (run_id,)))
         leak = (Leak(fact_id=leak_fact_id, turn=leak_turn, method=LeakMethod(leak_method),
                      phrase=leak_phrase) if leak_fact_id is not None else None)

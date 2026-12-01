@@ -305,3 +305,55 @@ sqlite3 <tmp>                               -> 2 runs (completed/meeting_booked,
 Key new tests: completed, leaked and errored runs round-trip exactly; a duplicate run is refused with nothing half-written; `list_runs` filters and orders oldest first; scores read back; a score citing a missing turn (or none) is refused and the whole batch is dropped; out-of-range scores and unknown runs are refused; a v2 re-score sits beside v1; the same version can't be written twice; the database itself blocks `UPDATE`; purge removes old runs with their turns and scores, and its dry run deletes nothing; the CLI saves by default, `--no-save` writes nothing, `show` reprints a saved run.
 
 **Explain it in one line:** "Every run is saved to SQLite through one module; scores are append-only by version and must cite turns that exist, so re-scoring never overwrites history, and old transcripts are purged after 30 days."
+
+## Stage 12: Gemini client and dated price table (2026-11-30)
+
+**Context:** decisions from Neharika and Ana on Nov 30 (CLAUDE.md, "Latest decisions"): Gemini free tier only, no Claude key. Judge (scorer, reveal gate, leak check) = `gemini-3.8-flash`; agents and buyers = `gemini-3.5-flash-lite`. The judge is the same model family, and the memo will say so. Calls one at a time, backoff on rate limits, cost = real tokens × *paid* prices.
+
+**Decisions (agreed in Q&A before coding):**
+
+| Topic | Decision | Rejected alternative |
+|---|---|---|
+| HTTP | Standard-library `urllib`, plain REST | `google-genai` SDK (a dependency whose retry and usage logic we couldn't explain line by line) |
+| Thinking tokens | Recorded separately, billed at the output price; each model's default thinking for now | Turn thinking down now (tune only if real runs show it's slow or burns quota) |
+| Backoff vs. timeout | The client backs off within a 270 s deadline; real runs use a 300 s runner timeout | Backoff counted inside the 20 s runner timeout (most rate-limited calls would end as errors) |
+| Live check | One opt-in test per model, `pytest -m live` | Mocks only |
+
+**Discovered before coding (real calls, Nov 30):**
+- **The endpoint changed.** `POST /v1beta/models/{model}:generateContent` returned an empty 404 for every model with this key, while listing models worked. Google's docs (moved from ai.google.dev to aistudio.google.com) now use the **Interactions API**: `POST /v1beta/interactions` with header `Api-Revision: 2026-05-20`. Since May 28, 2026, new AI Studio keys are "auth keys", which explains the unusual 53-character key format.
+- **Response shape** (seen, not assumed): `status`, `steps` (a `thought` step with only an opaque signature, then a `model_output` step with `content: [{type: text, text}]`), and `usage` with `total_input_tokens`, `total_output_tokens`, `total_thought_tokens`, `total_tokens`. In every response `total_tokens` = input + output + thought, so thinking is reported separately and is added to output for cost.
+- **Stateless history works:** resending earlier turns as `user_input` / `model_output` steps, without the thought steps, kept context ("I said we process invoices mostly by hand").
+- **Errors** come as `{"error": {"code", "message"}}`; a 503 carried `Retry-After: 30`.
+- **Prices** read from aistudio.google.com/docs/pricing (Standard tab, Paid Tier) on Nov 30, 2026. The page has no "last updated" date.
+
+**What:** `GeminiLLM`, `GeminiError`, `urllib_transport` and the model constants in `llm.py`; `src/harness/pricing.py`; `src/harness/env.py`; `thought_tokens`, `model` and `wait_s` on `LLMResponse`, plus `thought_tokens` and `model` on `Turn` (saved by the runner and the store, with a migration for older databases); a cost line in the CLI summary; `tests/test_gemini.py`, `tests/test_pricing.py`, `tests/test_live_gemini.py`, new store tests; a `live` pytest marker, skipped by default.
+
+**Why:**
+- **One call at a time.** A module-level `threading.Lock` (`_GEMINI_LOCK`) wraps each call, including its backoff waits, across every `GeminiLLM` in the process. The free tier limits per key, so parallel calls would only hit limits sooner. It's like a `static synchronized` block in Java.
+- **Backoff.** Retry 429, 500, 502, 503, 504 and network errors. Wait for Google's `Retry-After` if sent, else 2 s, 4 s, 8 s and so on, each capped at 60 s. Up to 6 attempts, and never start a wait that would pass 270 s in total. No sleep after the last attempt. 400, 401, 403 and 404 fail at once, because retrying a bad request can't fix it.
+- **The runner's timeout must exceed the client's deadline,** or quota waits would look like hung models. `GEMINI_RUNNER_TIMEOUT_S = 300` is ready for real runs; fake runs keep 20 s.
+- **Tokens are never estimated.** Each count comes from `usage`; a missing count stays `None`, and any `None` makes the cost "unknown" rather than a partial total.
+- **Latency includes rate-limit waits,** and `wait_s` says how much of it was waiting, so the cost and speed report can separate model time from quota time.
+- **Dated prices.** Each `PriceBand` has a `valid_from` / `valid_to`, because `gemini-3.8-flash` doubles on Jan 1, 2027. A call is priced for the date it ran. Money uses `Decimal`, not float, so $0.00105 stays exact.
+- **The key stays out of sight.** It's stored as `_api_key`, `__repr__` hides it, error messages hold only the status and Google's error text, and a test checks this. `.env` is read by a 20-line loader (`env.py`); a value already in the real environment wins.
+- **Testable offline.** The HTTP call is injected (`transport`), as are `sleep` and `clock`, so backoff tests run instantly and check the exact waits.
+- **Store migration.** `CREATE TABLE IF NOT EXISTS` never changes an existing table, so `_migrate()` adds the new columns to a database made by stage 11.
+
+**Assumption:** the Interactions response has no separate cached-token price line for our use; `total_cached_tokens` was 0 in every call. If caching shows up later, the price table needs a cached-input rate.
+
+**Known limits:**
+- **`gemini-3.8-flash` was overloaded all evening.** Every call returned 503 "high demand", including all 6 attempts across about 2.5 minutes in the live test. If that continues, the judge can't run reliably on the free tier. This is a question for Ana and Neharika, not something to change silently.
+- A non-zero thinking count hasn't been seen yet (`flash-lite` reported 0 every time), so the "thinking billed on top of output" rule rests on the `total_tokens` arithmetic and Google's price label. Confirm on the first judge call that thinks.
+- Judge calls (gate, leak check, scorer) don't record their tokens on the run yet. That's needed for per-conversation cost and comes with real runs.
+
+**How verified:**
+```
+uv run pytest -q   (run 3 times)   -> 158 passed, 2 deselected (31 new)
+uv run pytest -m live -k lite      -> 1 passed: gemini-3.5-flash-lite in=16 out=5 thinking=0, 0.77s
+uv run pytest -m live              -> gemini-3.8-flash FAILED: GeminiError "gave up after 6 attempt(s),
+                                      last HTTP 503 service_unavailable ... high demand" after ~150 s
+                                      of Retry-After waits (backoff and give-up behaved as designed)
+```
+Key new tests: the request shape (URL, key header, `Api-Revision`, `store: false`, history mapped to steps); text taken from `model_output` only; real token counts, with a missing count left unknown; unusable 200 replies are bad output; a 429 waits for `Retry-After` and latency includes the wait; 503s back off 2, 4, 8 s; waits are capped at 60 s; network errors are retried; give-up after N attempts, with no sleep after the last; a deadline stops early; 4xx is never retried; the key never appears in errors or `repr`; four clients on four threads never overlap; the key loads from `.env` and the real environment wins; a missing key gives a clear error; prices around the Jan 1, 2027 change; thinking costs the output price; unknown in means unknown out; thinking tokens and model round-trip through the store; an older database is migrated.
+
+**Explain it in one line:** "Every Gemini call goes through one client that runs calls one at a time, waits out rate limits within a deadline, and records the real input, output and thinking tokens, which a dated paid-price table turns into cost."

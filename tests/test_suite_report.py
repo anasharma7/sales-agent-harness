@@ -254,7 +254,20 @@ def test_comparison_says_who_is_ahead_or_no_clear_difference(report):
     data, _, _ = report
     by_skill = dict(data.comparison)
     assert "discovery_first is ahead" in by_skill["Discovery"]      # 2-3 vs 0-1: no overlap
-    assert by_skill["Next step"].startswith("No clear difference")  # both 2-2
+    assert by_skill["Next step"].startswith("No clear difference yet: both average 2.0")
+
+
+def test_overlapping_ranges_name_the_higher_average_without_calling_a_winner(isolated_db):
+    with Store(isolated_db) as store:
+        for d in (1, 3):
+            add_scored(store, "discovery_first", {"discovery": d})
+        for d in (0, 1):
+            add_scored(store, "pitch_first", {"discovery": d})
+        data = build_report(store, suite_id="s1", scorer_version="v1", personas=PERSONAS,
+                            scenario=load_scenario())
+    text = dict(data.comparison)["Discovery"]
+    assert text.startswith("No clear difference yet: discovery_first averages higher (2.0 vs. 0.5)")
+    assert "is ahead" not in text
 
 
 def test_every_failure_names_its_run_and_turn(report):

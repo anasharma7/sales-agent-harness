@@ -4,6 +4,13 @@ Tests AI sales agents against simulated buyers and reports how ready each agent 
 
 > **Status (Dec 1, 2026):** the whole loop works end to end: run a suite of conversations, score them, and get an HTML readiness report (`uv run harness suite`). Conversations and scoring run on Gemini's free tier. **The scorer is not yet validated against human labels**, and suites so far use the offline keyword gate because the default judge model allows only 20 requests a day. See [What's built](#whats-built). All names and data are made up.
 
+## Sample reports
+
+- [`reports/real-dec01b.html`](reports/real-dec01b.html): a real suite on Gemini (2 agents x 3 buyers x 3 runs, Dec 1). Scored by `gemini-3.5-flash-lite`, not yet validated against human labels.
+- [`reports/sample-fake.html`](reports/sample-fake.html): the same page built offline from scripted conversations and canned scores. Shows the layout only.
+
+Open either file in a browser.
+
 ## Quick start
 
 Needs Python 3.12+ and [uv](https://docs.astral.sh/uv/). The fake demo and the tests need no API key and no network after install.
@@ -158,9 +165,9 @@ CHANGES.md             decision log: what, why, how verified, per stage
 | 4. Per-skill scores + outcome | **Built, not validated:** `scorer.py` scores Discovery, Objection handling, Next step and Accuracy 0–3 with cited turns; bad replies are rejected; code caps scores the record contradicts. Outcome comes from the buyer's decision. **Human-label check: planned Dec 3. Gaming agent: not built** |
 | 5. Report | **Done:** `harness suite` / `harness report` write one HTML page: verdict per agent, mean and range per skill, side-by-side, every failure as run and turn, cost and time, every conversation |
 | 6. Re-scoring with a dry run | **Done:** `harness score --scorer-version v2 --dry-run --compare-to v1` prints old vs. new and saves nothing; without `--dry-run` it adds the new version beside the old one |
-| 7. Cost and time | **Per conversation done (offline-tested):** real input/output/thinking tokens and latency from Gemini; dated paid-price table; the judge's calls, tokens and rate-limit waits are recorded on each run and included in its cost. One live number so far: 8 turns, 7.4 s, $0.0017 at paid prices, without judge calls. Per-suite totals come with the suite runner |
+| 7. Cost and time | **Done:** real input/output/thinking tokens and latency per call; a dated paid-price table; cost per conversation and per suite, with scoring shown separately. First real suite (18 conversations): about 20 s and $0.0017 per conversation, $0.047 in total at paid prices |
 | 8. Leaks fail the test; safe logging | **Leak detection done:** phrase layer + optional judge; a planted leaky buyer is flagged at the exact turn and the run ends `ended_leak` (exit 1). Transcripts live only in the store, with 30-day retention and `harness purge`. Structured logging: not started. `error_detail` and the leak record never hold transcript text |
-| 9. Deterministic tests | **Done:** 277 tests, offline, no API key (the suite hides any real key from offline tests) |
+| 9. Deterministic tests | **Done:** 280 tests, offline, no API key (the suite hides any real key from offline tests) |
 
 `harness run` uses the Gemini client. **Next step: a live run with the judge model** from a terminal with no time limit, then the fixes the first live run pointed to (see `CHANGES.md`, stage 14).
 

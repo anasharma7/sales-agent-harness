@@ -115,9 +115,15 @@ def _compare(a: AgentReport, b: AgentReport) -> list[tuple[str, str]]:
             out.append((sa.label, f"{b.name} is ahead: its lowest run ({sb.low}) beats "
                                   f"{a.name}'s highest ({sa.high})."))
         else:
-            out.append((sa.label, f"No clear difference: the ranges overlap "
-                                  f"({a.name} {sa.low}-{sa.high}, mean {sa.mean:.1f}; "
-                                  f"{b.name} {sb.low}-{sb.high}, mean {sb.mean:.1f})."))
+            ranges = (f"{a.name} {sa.low}-{sa.high}, {b.name} {sb.low}-{sb.high}")
+            if abs(sa.mean - sb.mean) < 0.05:
+                lead = f"both average {sa.mean:.1f}"
+            else:
+                hi, lo = (a, b) if sa.mean > sb.mean else (b, a)
+                lead = (f"{hi.name} averages higher ({max(sa.mean, sb.mean):.1f} vs. "
+                        f"{min(sa.mean, sb.mean):.1f}), but the runs overlap, so more runs "
+                        "are needed to be sure")
+            out.append((sa.label, f"No clear difference yet: {lead}. Ranges: {ranges}."))
     return out
 
 

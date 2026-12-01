@@ -618,3 +618,48 @@ uv run harness report                                rebuild the report for the 
 **How verified:** see the numbers below.
 
 **Explain it in one line:** "One command runs every agent against every buyer several times, scores each conversation, and writes a single HTML page that gives a verdict per agent and points every failure at an exact run and turn."
+
+### First real suites (2026-12-01, free tier, run by Claude with Ana's go-ahead)
+
+```
+uv run pytest -q                                           -> 280 passed, 2 deselected
+uv run harness suite --fake --runs 2                       -> 12 scripted runs, canned scores, reports/sample-fake.html
+HARNESS_JUDGE_MODEL=gemini-3.6-flash harness suite --offline-judges --runs 3 --suite-id real-dec01
+    -> 14 valid, 6 excluded (all Marcus, ended_leak), 0 scored:
+       "gemini-3.6-flash: daily free-tier limit reached". Stopped cleanly in about a second.
+HARNESS_JUDGE_MODEL=gemini-3.5-flash-lite harness suite --offline-judges --runs 3 --suite-id real-dec01b
+    -> 18 valid, 0 excluded, 18 scored. reports/real-dec01b.html
+```
+
+**What the first suite (`real-dec01`) found, and what changed:**
+1. **Both stronger judge models were out of daily quota** (`gemini-3.8-flash` and `gemini-3.6-flash`). The only model with quota was `gemini-3.5-flash-lite`.
+2. **6 of 8 Marcus runs were excluded as leaks.** Some were real: the stage-17 behavior line ("you warm up when a rep asks what isn't working") invited him to complain. Some were false alarms: the leak phrase was the bare word "exceptions", an ordinary product word. Fix: phrases now target the complaint ("unhappy", "headache", "sore spot"...), and the behavior line no longer nudges him. Two regression tests use lines from that suite. **Trade-off:** a paraphrased complaint without those words is now only catchable by the LLM leak judge, which can't run at suite scale on the free tier.
+3. The exclude-and-replace rule worked: two extra attempts per pair, then the pair was reported short.
+
+**Results of the second suite (`real-dec01b`): 2 agents x 3 buyers x 3 runs.**
+
+| | pitch_first | discovery_first |
+|---|---|---|
+| Verdict | Not ready | Not ready |
+| Discovery (mean, range) | 0.2 (0-1) | 1.8 (1-3) |
+| Objection handling | 1.7 (1-2) | 1.7 (1-2) |
+| Next step | 2.0 (1-3) | 2.1 (1-3) |
+| Accuracy | 3.0 (3-3) | 3.0 (3-3) |
+| Meeting or follow-up | 8 of 9 | 9 of 9 |
+| Time per conversation | 16.7 s | 23.4 s |
+| Cost per conversation (paid prices) | $0.0015 | $0.0018 |
+
+Whole suite: 361 s of conversation time, 63 s of scoring, $0.047 at paid prices ($0 billed).
+
+**How to read it:**
+- **The harness detected the one planned difference.** discovery_first scores far higher on Discovery (1.8 vs. 0.2), and the two are level on everything else. With 3 runs per pair the ranges touch at 1, so the report says "no clear difference yet" and asks for more runs. That is the report being careful, not the agents being equal.
+- **Accuracy is 3 everywhere, and a spot check agrees:** agents now quote the product facts ("payback in eight to ten months") instead of inventing figures. The stage-16 fix worked on this sample.
+- **No buyer broke character:** 0 leaks, 0 out-of-character meetings, 0 errors in 18 runs.
+
+**What these numbers are NOT:**
+- **Scored by `gemini-3.5-flash-lite`, the same model that plays the agents and buyers.** This is weaker than the planned judge and was the only option with quota. Every score records it, and the report names it. Re-score with a stronger judge as `v2` when quota allows; `--dry-run --compare-to v1` shows what changes first.
+- **Not validated against human labels** (Dec 3).
+- **Refereed by the keyword gate,** not the LLM gate.
+- **3 runs per pair, not the PRD's 5.** `harness suite --suite-id real-dec01b --runs 5` adds the missing runs.
+
+**Decision for Ana and Neharika:** which judge to plan around, given 20 requests a day on the stronger models.

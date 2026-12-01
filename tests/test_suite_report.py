@@ -333,7 +333,7 @@ def test_the_page_shows_verdicts_failures_and_every_conversation(report):
     assert html.index("Checked against human labels") < html.index("<h2>Readiness</h2>")
     # The evidence is one click away, not spread across the page.
     assert html.count('<details class="section"') == 5
-    assert "keyword reveal gate" in html
+    assert "Keyword and phrase rules in code, no AI judge" in html
     for line in LINES:
         assert line.replace("'", "&#x27;") in html
 

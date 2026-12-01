@@ -6,7 +6,7 @@ Tests AI sales agents against simulated buyers and reports how ready each agent 
 
 ## Sample reports
 
-- [`reports/real-dec01b.html`](reports/real-dec01b.html): a real suite on Gemini (2 agents x 3 buyers x 3 runs, Dec 1). Scored by `gemini-3.5-flash-lite`, not yet validated against human labels.
+- [`reports/real-dec01b.html`](reports/real-dec01b.html): a real suite on Gemini (2 agents x 3 buyers x 5 runs, 30 conversations, Dec 1). Scored by `gemini-3.5-flash-lite`, not yet validated against human labels.
 - [`reports/sample-fake.html`](reports/sample-fake.html): the same page built offline from scripted conversations and canned scores. Shows the layout only.
 
 Open either file in a browser.

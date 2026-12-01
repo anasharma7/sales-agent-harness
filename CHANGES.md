@@ -663,3 +663,30 @@ Whole suite: 361 s of conversation time, 63 s of scoring, $0.047 at paid prices 
 - **3 runs per pair, not the PRD's 5.** `harness suite --suite-id real-dec01b --runs 5` adds the missing runs.
 
 **Decision for Ana and Neharika:** which judge to plan around, given 20 requests a day on the stronger models.
+
+**Extended to 5 runs per pair (Dec 1, same suite id, same settings).**
+
+```
+HARNESS_JUDGE_MODEL=gemini-3.5-flash-lite harness suite --offline-judges --runs 5 --suite-id real-dec01b
+    -> 12 new valid, 18 already saved, 0 excluded; 12 scored, 18 already had v1 scores.
+uv run pytest -q                                           -> 280 passed, 2 deselected
+```
+
+The suite picked up where it stopped: it counted the 18 saved runs and ran only the missing 12.
+
+| | pitch_first | discovery_first |
+|---|---|---|
+| Verdict | Not ready | Not ready |
+| Discovery (mean, range) | 0.2 (0-1) | 1.8 (1-3) |
+| Objection handling | 1.6 (1-2) | 1.9 (1-3) |
+| Next step | 2.1 (1-3) | 2.2 (1-3) |
+| Accuracy | 3.0 (3-3) | 3.0 (3-3) |
+| Meeting or follow-up | 14 of 15 | 15 of 15 |
+| Time per conversation | 18.0 s | 24.3 s |
+| Cost per conversation (paid prices) | $0.0015 | $0.0019 |
+
+Whole suite: 30 valid conversations, 0 excluded, 635 s of conversation time, 80 s of scoring, $0.078 at paid prices ($0 billed).
+
+- **The picture held with more runs:** the Discovery gap is the same (1.8 vs. 0.2), and everything else is close. The ranges still touch at 1, so the report still says "no clear difference yet".
+- **New finding: Marcus's hidden facts were never earned, in 10 of 10 runs.** In the 5 discovery_first runs the judge credited good open questions, and code capped Discovery at 1 because the keyword gate recorded 0 of 2 facts. Dana's and Jordan's facts were earned by discovery_first in every run. So either Marcus's `unlock_keywords` are too narrow, or the agent truly never asks the qualifying question. Not fixed: it needs a read of the 5 transcripts first, and it is exactly what the LLM gate is for.
+

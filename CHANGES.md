@@ -753,3 +753,22 @@ uv run harness report --suite-id real-dec01b --scorer-version v2
 
 **One-line explanation:** the judge is a setting, so a second provider is one small class plus a price; the scorer, rubric and citation checks did not change.
 
+## Stage 21 (Dec 1): report restructured for the evaluator
+
+**Why:** Ana's feedback: the page was overloaded. The first reader is Neharika, who checks the evaluation, so she needs the verdict and how far to trust it first, with the evidence one click away.
+
+**What:**
+- **Top of the page:** the question, four short trust facts (scored by which model and whether it shares a family with the agents; checked against human labels or not; how reveals and leaks were judged; how many conversations), the two verdict cards, and one line naming the biggest difference.
+- **Under "Evidence", five collapsed sections:** side by side for every skill, where it went wrong, every conversation, buyers and outcomes, cost and time. Nothing was removed.
+- The amber caveat paragraph became the four facts. The agent cards lost outcomes and cost (now in their sections).
+- A link to a run opens its section and the run (a few lines of script).
+
+**Rejected:** dropping the failure list or the transcripts to shorten the page. They are the evidence an evaluator asks for.
+
+```
+uv run pytest -q                                           -> 299 passed, 2 deselected
+uv run harness report --suite-id real-dec01b               -> reports/real-dec01b.html rebuilt
+```
+
+**Not verified:** I could not open the page in a browser from this session. Checked: tags balance, the top-of-page text reads as intended, tests pass.
+

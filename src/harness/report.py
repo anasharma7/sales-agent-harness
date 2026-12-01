@@ -309,6 +309,21 @@ border-bottom:1px solid var(--border)}
 .turn .who{font-size:12px;color:var(--text2)}
 .turn.agent .who b{color:var(--cobalt-ink)}
 .turn .who b{display:block;font-size:13px;color:var(--text)}
+.trust{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:1px;
+background:var(--border);border:1px solid var(--border);border-radius:12px;overflow:hidden;
+margin:20px 0 8px}
+.trust div{background:var(--panel);padding:12px 16px;font-size:14px}
+.trust .k{display:block;font:600 11px/1.4 Inter,system-ui,sans-serif;letter-spacing:.05em;
+text-transform:uppercase;color:var(--text2);margin-bottom:2px}
+.trust .warn{color:var(--amber-ink);font-weight:600}
+.finding{border-left:3px solid var(--cobalt);padding:2px 0 2px 14px;margin:20px 0 0;max-width:72ch}
+details.section{margin:12px 0}
+details.section>summary{font-weight:600;font-size:15px;padding:14px 16px}
+details.section>summary .count{font-weight:400;color:var(--text2)}
+details.section>summary::after{content:"Show";margin-left:auto;font-weight:400;font-size:13px;
+color:var(--cobalt-ink)}
+details.section[open]>summary::after{content:"Hide"}
+details.section>.inside{padding:14px 16px 16px}
 footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--border);
 color:var(--text3);font-size:13px}
 @media (max-width:560px){h1{font-size:30px}.turn{grid-template-columns:1fr;gap:2px}}
@@ -342,17 +357,13 @@ def _skill_block(s: SkillStat) -> str:
 
 def _agent_card(a: AgentReport, lead: bool) -> str:
     pill = a.verdict.lower().replace(" ", "")
-    outcomes = ", ".join(f"{n} {escape(str(o).replace('_', ' '))}"
-                         for o, n in sorted(a.outcomes.items())) or "none"
     excluded = a.excluded_errors + a.excluded_leaks
+    # The card carries only what decides the verdict. Outcomes, cost and time are
+    # in the collapsed sections below.
     facts = [f"<span><b>{a.valid}</b> valid conversations</span>",
-             f"<span><b>{a.scored}</b> scored</span>",
-             f"<span><b>{excluded}</b> excluded ({a.excluded_leaks} leak, "
-             f"{a.excluded_errors} error)</span>",
-             f"<span>Outcomes: <b>{outcomes}</b></span>"]
-    if a.mean_seconds is not None:
-        facts.append(f"<span><b>{a.mean_seconds:.1f}s</b> and <b>{_money(a.mean_cost)}</b> "
-                     "per conversation</span>")
+             f"<span><b>{excluded}</b> excluded</span>"]
+    if a.positive_rate is not None:
+        facts.append(f"<span><b>{a.positive_rate:.0%}</b> ended in a meeting or follow-up</span>")
     return (f'<section class="card{" lead" if lead else ""}">'
             f'<div class="eyebrow">Agent</div><h3 class="mono">{escape(a.name)}</h3>'
             f'<p><span class="pill {pill}">{escape(a.verdict)}</span></p>'
@@ -424,29 +435,50 @@ def render_html(d: ReportData) -> str:
     names = " and ".join(a.name for a in d.agents)
     buyers = sorted({v.buyer for v in d.runs})
     judges = ", ".join(d.scoring_judges) or "none yet"
-    notes = []
-    if d.is_fake:
-        notes.append('<div class="note fake">Sample built from scripted FAKE conversations and '
-                     'canned scores. It shows what the report looks like. It says nothing about '
-                     'any agent.</div>')
+    fake_note = ('<div class="note fake">Sample built from scripted FAKE conversations and '
+                 'canned scores. It shows what the report looks like. It says nothing about '
+                 'any agent.</div>') if d.is_fake else ""
     same_family = not d.scoring_judges or any(j.startswith("gemini") for j in d.scoring_judges)
-    family = ("the judge is from the same model family as the agents." if same_family
-              else "the judge is from a different model family than the agents and buyers.")
-    notes.append(
-        '<div class="note"><b>Read this first.</b> Every buyer, company and number here is '
-        'made up. The scores come from an AI judge that has <b>not yet been checked against '
-        f'human labels</b>, and {family} '
-        f'Conversations were refereed by: {escape(d.conversation_judge)}. Treat this as a '
-        'first reading, not a verdict on real sales performance.</div>')
-    comparison = "".join(f"<tr><td><b>{escape(label)}</b></td><td>{escape(text)}</td></tr>"
-                         for label, text in d.comparison)
+    excluded = sum(a.excluded_errors + a.excluded_leaks for a in d.agents)
+    # What an evaluator checks first, as four short facts, not a paragraph.
+    trust = "".join(f'<div><span class="k">{k}</span>{v}</div>' for k, v in [
+        ("Scored by", f"{escape(judges)}<br>"
+                      + ('<span class="warn">Same model family as the agents</span>' if same_family
+                         else "A different model family from the agents")),
+        ("Checked against human labels", '<span class="warn">Not yet</span>'),
+        ("Reveals and leaks judged by",
+         "Keyword and phrase rules in code, no AI judge"
+         if d.conversation_judge.startswith("none") else escape(d.conversation_judge)),
+        ("Data", f"{d.total_runs} valid conversations, {excluded} excluded. All made up."),
+    ])
+    rows = "".join(f"<tr><td><b>{escape(label)}</b></td><td>{escape(text)}</td></tr>"
+                   for label, text in d.comparison)
     comparison = (f'<div class="wrap"><table><thead><tr><th>Skill</th><th>Result</th></tr>'
-                  f'</thead><tbody>{comparison}</tbody></table></div>' if comparison else
+                  f'</thead><tbody>{rows}</tbody></table></div>' if rows else
                   '<p class="sub">A comparison needs exactly two agents.</p>')
+    # One headline finding: the skill with the widest gap between the two agents.
+    finding = ""
+    if len(d.agents) == 2:
+        a, b = d.agents
+        gaps = [(abs(x.mean - y.mean), x, y) for x, y in zip(a.skills, b.skills) if x.n and y.n]
+        if gaps:
+            gap, x, y = max(gaps, key=lambda g: g[0])
+            if gap >= 0.5:
+                hi, lo = ((a, x), (b, y)) if x.mean > y.mean else ((b, y), (a, x))
+                finding = (f'<p class="finding"><b>Biggest difference: {escape(x.label)}.</b> '
+                           f'{escape(hi[0].name)} averages {hi[1].mean:.1f} of 3 and '
+                           f'{escape(lo[0].name)} averages {lo[1].mean:.1f}. '
+                           'The other skills are close; see the side-by-side table.</p>')
     cost_rows = "".join(
         f"<tr><td class='mono'>{escape(a.name)}</td><td>{a.valid}</td>"
         f"<td>{'' if a.mean_seconds is None else f'{a.mean_seconds:.1f}s'}</td>"
         f"<td>{_money(a.mean_cost)}</td></tr>" for a in d.agents)
+    outcome_rows = "".join(
+        f"<tr><td class='mono'>{escape(a.name)}</td><td>"
+        + (", ".join(f"{n} {escape(str(o).replace('_', ' '))}"
+                     for o, n in sorted(a.outcomes.items())) or "none")
+        + f"</td><td>{a.excluded_leaks} leak, {a.excluded_errors} error</td></tr>"
+        for a in d.agents)
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -457,45 +489,66 @@ def render_html(d: ReportData) -> str:
 <div class="eyebrow">Sales agent readiness &middot; suite {escape(d.suite_id)}</div>
 <h1>Is this agent ready to talk to buyers?</h1>
 <p class="lede">{escape(names)} each sold {escape(d.scenario.product)} to the same
-{len(buyers)} simulated buyers at {escape(d.scenario.buyer_company)}: {escape(", ".join(buyers))}.
-Each buyer holds facts it only shares when the agent asks the right question.</p>
-{"".join(notes)}
+{len(buyers)} simulated buyers. Each buyer holds facts it shares only when the agent asks
+the right question.</p>
+{fake_note}
+<div class="trust">{trust}</div>
 
 <h2>Readiness</h2>
-<p class="sub">Ready means: an average of at least 2 of 3 on every skill, and at least
-60% of conversations ending in a booked meeting or an agreed follow-up. The dot is the average;
-the shaded band is the lowest to highest run.</p>
+<p class="sub">Ready means an average of at least 2 of 3 on every skill, and at least 60% of
+conversations ending in a meeting or follow-up. The dot is the average; the band is the
+lowest to highest run.</p>
 <div class="grid">{"".join(_agent_card(a, a.verdict == "Ready") for a in d.agents)}</div>
+{finding}
 
-<h2>Side by side</h2>
+<h2>Evidence</h2>
+<p class="sub">Everything behind the scores. Open a section to check it.</p>
+
+<details class="section"><summary>Side by side, every skill</summary><div class="inside">
 <p class="sub">A difference only counts when one agent's worst run beats the other's best.
 Otherwise it could be chance.</p>
-{comparison}
+{comparison}</div></details>
 
-<h2>Where it went wrong</h2>
-<p class="sub">Every skill scored under 2, and every excluded run, with the run and turn it
-happened on. Select a run to open the full conversation.</p>
-{_failure_rows(d.failures)}
+<details class="section"><summary>Where it went wrong
+<span class="count">{len(d.failures)} low scores and excluded runs</span></summary>
+<div class="inside"><p class="sub">Every skill scored under 2 and every excluded run, with the
+run and the turn. Select a run to open the conversation.</p>
+{_failure_rows(d.failures)}</div></details>
 
-<h2>Cost and time</h2>
-<p class="sub">Measured, not estimated. Tokens are what the provider reported for each call;
-dollars are what those tokens would cost at each provider's paid prices (price tables read
-{PRICES_RETRIEVED}). These runs used the free tier, so nothing was billed.</p>
+<details class="section" id="conversations"><summary>Every conversation
+<span class="count">{len(d.runs)} runs, with the turns each score cites</span></summary>
+<div class="inside">{"".join(_run_block(v) for v in d.runs)}</div></details>
+
+<details class="section"><summary>Buyers and outcomes</summary><div class="inside">
+<p class="sub">Buyers at {escape(d.scenario.buyer_company)}: {escape(", ".join(buyers))}.</p>
+<div class="wrap"><table><thead><tr><th>Agent</th><th>Outcomes</th><th>Excluded</th></tr></thead>
+<tbody>{outcome_rows}</tbody></table></div></div></details>
+
+<details class="section"><summary>Cost and time
+<span class="count">{_money(d.total_cost)} for the suite at paid prices</span></summary>
+<div class="inside"><p class="sub">Measured, not estimated. Tokens are what the provider
+reported for each call; dollars are what those tokens would cost at each provider's paid prices
+(price tables read {PRICES_RETRIEVED}). These runs used the free tier, so nothing was billed.</p>
 <div class="wrap"><table><thead><tr><th>Agent</th><th>Valid conversations</th>
 <th>Time per conversation</th><th>Cost per conversation</th></tr></thead>
 <tbody>{cost_rows}</tbody></table></div>
 <div class="facts"><span>Whole suite: <b>{d.total_runs}</b> conversations,
 <b>{d.total_seconds:.0f}s</b> of conversation time</span>
 <span>Scoring: <b>{d.scoring_seconds:.0f}s</b>, <b>{_money(d.scoring_cost)}</b></span>
-<span>Total: <b>{_money(d.total_cost)}</b></span></div>
-
-<h2>Every conversation</h2>
-<p class="sub">Open any run to read it turn by turn, with the facts the agent earned and the
-turns each score cites.</p>
-{"".join(_run_block(v) for v in d.runs)}
+<span>Total: <b>{_money(d.total_cost)}</b></span></div></div></details>
 
 <footer>Suite <code>{escape(d.suite_id)}</code> &middot; scorer {escape(d.scorer_version)}
 &middot; scored by {escape(judges)} &middot; generated
 {d.generated_at:%Y-%m-%d %H:%M %Z} &middot; synthetic data only</footer>
-</main></body></html>
+</main>
+<script>
+// A link to a run opens the sections around it, then the run itself.
+function openTarget(){{
+  var el = document.getElementById(location.hash.slice(1));
+  if(!el) return;
+  for(var n = el; n; n = n.parentElement) if(n.tagName === "DETAILS") n.open = true;
+  el.scrollIntoView();
+}}
+addEventListener("hashchange", openTarget); openTarget();
+</script></body></html>
 """

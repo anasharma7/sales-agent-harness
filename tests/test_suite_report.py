@@ -328,7 +328,11 @@ def test_the_page_shows_verdicts_failures_and_every_conversation(report):
     assert ">Ready<" in html and ">Not ready<" in html
     assert f'href="#run-{low.run_id}"' in html and f'id="run-{low.run_id}"' in html
     assert "turn 3" in html and "Discovery 0/3" in html
-    assert "not yet been checked against" in html         # the honest caveat is on the page
+    # The honest caveats are on the page, at the top, as short facts.
+    assert "Checked against human labels" in html and ">Not yet<" in html
+    assert html.index("Checked against human labels") < html.index("<h2>Readiness</h2>")
+    # The evidence is one click away, not spread across the page.
+    assert html.count('<details class="section"') == 5
     assert "keyword reveal gate" in html
     for line in LINES:
         assert line.replace("'", "&#x27;") in html

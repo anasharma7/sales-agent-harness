@@ -103,6 +103,7 @@ class Transcript:
     error_turn: int | None = None
     error_detail: str | None = None      # short reason, e.g. "TimeoutError: 20.0s"; never transcript text
     leak: Leak | None = None             # set only for ENDED_LEAK
+    judge_model: str | None = None       # model behind the LLM reveal gate / leak judge (None = none)
 
     def earned_facts(self) -> dict[str, int]:
         """Fact id -> the agent turn that earned it. Evidence the scorer and report cite."""

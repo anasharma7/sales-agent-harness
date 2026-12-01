@@ -148,7 +148,8 @@ def parse_json_ids(text: str, key: str, allowed: set[str], who: str) -> set[str]
 
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 GEMINI_API_REVISION = "2026-05-20"   # pins the response format we parse
-JUDGE_MODEL = "gemini-3.8-flash"           # scorer, reveal gate, leak check
+# Defaults; the judge model is a setting (harness.settings.judge_model()).
+DEFAULT_JUDGE_MODEL = "gemini-3.8-flash"   # scorer, reveal gate, leak check
 AGENT_BUYER_MODEL = "gemini-3.5-flash-lite"
 
 RETRYABLE_STATUS = {429, 500, 502, 503, 504}   # rate limit or temporary server trouble
@@ -159,6 +160,12 @@ _GEMINI_LOCK = threading.Lock()
 
 # (url, headers, body, timeout_s) -> (status, headers, body). Swapped out in tests.
 Transport = Callable[[str, dict[str, str], bytes, float], tuple[int, dict[str, str], bytes]]
+
+
+# Time budgets (seconds). Two different things, kept apart on purpose:
+GEMINI_REQUEST_TIMEOUT_S = 60.0   # ONE HTTP request: a stuck request fails here, fast, no retry
+GEMINI_DEADLINE_S = 270.0         # ONE call in total, including waits on rate limits (429/5xx)
+GEMINI_RUNNER_TIMEOUT_S = 300.0   # the runner's per-call limit for real runs; must exceed the deadline
 
 
 class GeminiError(RuntimeError):
@@ -208,9 +215,14 @@ class GeminiLLM:
 
     - The whole transcript is resent each call (our runner owns the history).
     - Calls run one at a time (_GEMINI_LOCK), including any rate-limit waits.
-    - On 429/5xx or a network error: wait (Google's Retry-After if sent, else
-      base_delay_s doubling up to max_delay_s) and try again, up to
-      max_attempts, never past deadline_s in total. Then GeminiError.
+    - Each HTTP request has its own timeout (timeout_s, 60 s). A request that
+      times out or hits a network error fails at once with GeminiError: no
+      backoff, so a stuck request never uses the long budget. (The runner's
+      own single retry still applies.)
+    - Only rate limits and overload (429/5xx) are waited out: Google's
+      Retry-After if sent, else base_delay_s doubling up to max_delay_s, up to
+      max_attempts. A retry starts only if its wait PLUS a full request
+      timeout still fits in deadline_s, so a call never runs past deadline_s.
     - Tokens come from the response's usage block; missing counts stay None.
 
     The runner's per-call timeout must be longer than deadline_s, or a call
@@ -218,13 +230,15 @@ class GeminiLLM:
     GEMINI_RUNNER_TIMEOUT_S for real runs.
     """
 
-    def __init__(self, model: str, api_key: str, *, timeout_s: float = 40.0,
+    def __init__(self, model: str, api_key: str, *, timeout_s: float = GEMINI_REQUEST_TIMEOUT_S,
                  max_attempts: int = 6, base_delay_s: float = 2.0, max_delay_s: float = 60.0,
-                 deadline_s: float = 270.0, transport: Transport = urllib_transport,
+                 deadline_s: float = GEMINI_DEADLINE_S, transport: Transport = urllib_transport,
                  sleep: Callable[[float], None] = time.sleep,
                  clock: Callable[[], float] = time.monotonic):
         if not api_key:
             raise MissingKeyError("no Gemini API key given")
+        if not 0 < timeout_s <= deadline_s:
+            raise ValueError("need 0 < timeout_s <= deadline_s")
         self.model = model
         self._api_key = api_key           # underscore: never printed, logged or put in errors
         self.timeout_s, self.max_attempts = timeout_s, max_attempts
@@ -265,13 +279,16 @@ class GeminiLLM:
                         GEMINI_URL, headers, body, self.timeout_s)
                 except (urllib.error.URLError, socket.timeout, TimeoutError,
                         ConnectionError) as e:
-                    status, resp_headers, problem = None, {}, f"network: {type(e).__name__}"
-                else:
-                    if status == 200:
-                        return self._parse(resp_body, self._clock() - started, waited)
-                    problem = f"HTTP {status} {_error_text(resp_body)}"
-                    if status not in RETRYABLE_STATUS:
-                        raise GeminiError(f"{self.model}: {problem}", status, attempt)
+                    # Stuck or broken request: fail fast. Not a quota problem, so no backoff.
+                    raise GeminiError(f"{self.model}: request failed after "
+                                      f"{self._clock() - started:.1f}s "
+                                      f"(limit {self.timeout_s:.0f}s per request): "
+                                      f"{type(e).__name__}", None, attempt) from None
+                if status == 200:
+                    return self._parse(resp_body, self._clock() - started, waited)
+                problem = f"HTTP {status} {_error_text(resp_body)}"
+                if status not in RETRYABLE_STATUS:
+                    raise GeminiError(f"{self.model}: {problem}", status, attempt)
 
                 if attempt == self.max_attempts:
                     break
@@ -279,8 +296,8 @@ class GeminiLLM:
                 if delay is None:
                     delay = self.base_delay_s * 2 ** (attempt - 1)
                 delay = min(delay, self.max_delay_s)
-                if self._clock() - started + delay > self.deadline_s:
-                    break                   # waiting longer would blow the deadline
+                if self._clock() - started + delay + self.timeout_s > self.deadline_s:
+                    break   # the wait plus one more full request wouldn't fit in the deadline
                 self._sleep(delay)
                 waited += delay
             raise GeminiError(f"{self.model}: gave up after {attempt} attempt(s), "
@@ -312,6 +329,3 @@ class GeminiLLM:
                            latency_s=latency_s, model=data.get("model") or self.model,
                            wait_s=waited)
 
-
-# Real runs: the runner's per-call timeout must exceed GeminiLLM's deadline_s.
-GEMINI_RUNNER_TIMEOUT_S = 300.0

@@ -85,6 +85,16 @@ def call_with_retry(fn: Callable[[], T], *, timeout_s: float, retries: int) -> t
     raise failure
 
 
+def _judge_model_of(*judges: object) -> str | None:
+    """The one model behind the LLM-based judges (gate, leak judge), or None if neither
+    uses a real model. Two different judge models in one run is refused."""
+    models = {getattr(getattr(j, "llm", None), "model", None) for j in judges if j is not None}
+    models.discard(None)
+    if len(models) > 1:
+        raise ValueError(f"one judge model per run, got {sorted(models)}")
+    return models.pop() if models else None
+
+
 def run_conversation(
     agent: Agent,
     buyer: Buyer,
@@ -104,6 +114,7 @@ def run_conversation(
     catches paraphrases (one extra model call per buyer line).
     """
     gate = gate or KeywordGate()
+    judge_model = _judge_model_of(gate, leak_judge)   # raises before the run if they disagree
     # Bad settings are a programmer error, caught before the run starts.
     if max_turns < 1 or retries < 0 or call_timeout_s <= 0:
         raise ValueError("need max_turns >= 1, retries >= 0, call_timeout_s > 0")
@@ -117,7 +128,7 @@ def run_conversation(
         return Transcript(
             run_id=run_id, agent_name=agent.name, persona_id=buyer.persona.id,
             turns=tuple(turns), status=status, outcome=outcome,
-            elapsed_s=time.perf_counter() - started, **error,
+            elapsed_s=time.perf_counter() - started, judge_model=judge_model, **error,
         )
 
     def fail(who: Speaker | None, n: int, kind: ErrorKind, detail: str) -> Transcript:

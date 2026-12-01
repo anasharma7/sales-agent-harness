@@ -13,7 +13,8 @@ import urllib.error
 import pytest
 
 from harness.env import load_dotenv
-from harness.llm import (GEMINI_API_REVISION, GEMINI_URL, BadOutputError, GeminiError,
+from harness.llm import (GEMINI_API_REVISION, GEMINI_DEADLINE_S, GEMINI_REQUEST_TIMEOUT_S,
+                         GEMINI_RUNNER_TIMEOUT_S, GEMINI_URL, BadOutputError, GeminiError,
                          GeminiLLM, MissingKeyError)
 from harness.models import Message
 
@@ -150,11 +151,40 @@ def test_wait_is_capped_at_max_delay():
     assert clock.sleeps == [60.0]
 
 
-def test_network_errors_are_retried():
-    llm, _, clock = client(urllib.error.URLError("connection reset"), TimeoutError(),
-                           (200, {}, ok_body()))
-    assert llm.complete("sys", MSGS).text == "Mostly by hand."
-    assert clock.sleeps == [2.0, 4.0]
+# ---- time budgets: a stuck request fails fast; only quota waits use the long budget ---
+def test_each_request_gets_its_own_60s_timeout():
+    llm, transport, _ = client((503, {}, b""), (200, {}, ok_body()))
+    llm.complete("sys", MSGS)
+    assert [r["timeout_s"] for r in transport.requests] == [60.0, 60.0]
+    assert GEMINI_REQUEST_TIMEOUT_S == 60.0
+
+
+@pytest.mark.parametrize("error", [TimeoutError("timed out"),
+                                   urllib.error.URLError("connection reset")])
+def test_stuck_or_broken_request_fails_fast_without_backoff(error):
+    llm, transport, clock = client(error, (200, {}, ok_body()))
+    with pytest.raises(GeminiError, match="limit 60s per request") as e:
+        llm.complete("sys", MSGS)
+    assert len(transport.requests) == 1 and clock.sleeps == []   # no long-budget waiting
+    assert e.value.status is None
+
+
+def test_slow_rate_limited_requests_never_pass_the_deadline():
+    clock = FakeClock()
+
+    def slow_429(url, headers, body, timeout_s):
+        clock.now += timeout_s                      # every request uses its full 60 s
+        return 429, {"Retry-After": "10"}, b""
+
+    llm = GeminiLLM("gemini-3.8-flash", KEY, transport=slow_429, sleep=clock.sleep, clock=clock)
+    with pytest.raises(GeminiError, match="gave up"):
+        llm.complete("sys", MSGS)
+    assert clock.now <= GEMINI_DEADLINE_S < GEMINI_RUNNER_TIMEOUT_S
+
+
+def test_timeout_longer_than_deadline_is_refused():
+    with pytest.raises(ValueError):
+        GeminiLLM("m", KEY, timeout_s=300, deadline_s=270)
 
 
 def test_gives_up_after_max_attempts():
@@ -167,9 +197,10 @@ def test_gives_up_after_max_attempts():
 
 def test_stops_before_blowing_the_deadline():
     llm, transport, clock = client(*[(429, {"Retry-After": "50"}, b"")] * 6, deadline_s=120)
-    with pytest.raises(GeminiError, match="gave up after 3 attempt"):
+    with pytest.raises(GeminiError, match="gave up after 2 attempt"):
         llm.complete("sys", MSGS)
-    assert clock.sleeps == [50.0, 50.0]                     # a third 50s wait would pass 120s
+    # 1st retry: 0 + 50 wait + 60 request = 110 <= 120. 2nd: 50 + 50 + 60 = 160 > 120: stop.
+    assert clock.sleeps == [50.0]
 
 
 @pytest.mark.parametrize("status", [400, 401, 403, 404])

@@ -43,8 +43,12 @@ def completed(make_run):
                     [say("Frozen until Q3."), say("Fine.", "meeting_booked")], run_id="run_ok")
 
 
-def score(run_id="run_ok", version="v1", skill="discovery", value=2, turns=(1,), why="asked"):
-    return ScoreRow(run_id, version, skill, value, turns, why)
+JUDGE = "gemini-3.8-flash"
+
+
+def score(run_id="run_ok", version="v1", skill="discovery", value=2, turns=(1,), why="asked",
+          judge=JUDGE):
+    return ScoreRow(run_id, version, skill, value, turns, why, judge)
 
 
 # ---- round trips -----------------------------------------------------------
@@ -235,3 +239,64 @@ def test_database_from_an_older_version_gets_the_new_columns(tmp_path, completed
     with Store(path) as s:
         s.save_transcript(completed)
         assert s.load_transcript("run_ok") == completed
+
+
+
+# ---- one judge per suite; every score records its judge ---------------------------------
+def suite_run(make_run, store, run_id, suite="s1", judge=JUDGE):
+    import dataclasses
+    t = dataclasses.replace(make_run(["Hi"], [say("Bye.", "lost")], run_id=run_id),
+                            judge_model=judge)
+    store.save_transcript(t, suite_id=suite)
+    return t
+
+
+def test_every_score_records_its_judge_model(store, completed):
+    store.save_transcript(completed)
+    store.add_scores([score()])
+    assert store.scores_for("run_ok")[0].judge_model == JUDGE
+
+
+def test_a_score_without_a_judge_model_is_refused(store, completed):
+    store.save_transcript(completed)
+    with pytest.raises(StoreError, match="no judge model"):
+        store.add_scores([score(judge=" ")])
+
+
+def test_runs_in_one_suite_must_share_a_judge(store, make_run):
+    suite_run(make_run, store, "a", judge=JUDGE)
+    with pytest.raises(StoreError, match="Never switch judges mid-suite"):
+        suite_run(make_run, store, "b", judge="gemini-3.6-flash")
+    suite_run(make_run, store, "c", suite="s2", judge="gemini-3.6-flash")   # new suite: fine
+    assert store.load_transcript("a").judge_model == JUDGE
+
+
+def test_scores_in_one_suite_and_version_must_share_a_judge(store, make_run):
+    suite_run(make_run, store, "a")
+    suite_run(make_run, store, "b")
+    store.add_scores([score(run_id="a")])
+    with pytest.raises(StoreError, match="use a new scorer_version"):
+        store.add_scores([score(run_id="b", judge="gemini-3.6-flash")])
+    # Within one batch, too: nothing from the batch is kept.
+    with pytest.raises(StoreError):
+        store.add_scores([score(run_id="b", skill="x", version="v2"),
+                          score(run_id="b", skill="y", version="v2", judge="gemini-3.6-flash")])
+    assert store.scores_for("b") == []
+    # The sanctioned way to switch judges: a new scorer_version.
+    store.add_scores([score(run_id="b", version="v3", judge="gemini-3.6-flash")])
+    assert store.scores_for("b")[0].judge_model == "gemini-3.6-flash"
+
+
+def test_old_scores_table_gets_a_judge_model_column(tmp_path, completed):
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.executescript("""
+        CREATE TABLE scores (run_id TEXT NOT NULL, scorer_version TEXT NOT NULL,
+            skill TEXT NOT NULL, score INTEGER NOT NULL, evidence_turns TEXT NOT NULL,
+            rationale TEXT NOT NULL, created_at TEXT NOT NULL,
+            PRIMARY KEY (run_id, scorer_version, skill));""")
+    old.close()
+    with Store(path) as s:
+        s.save_transcript(completed)
+        s.add_scores([score()])
+        assert s.scores_for("run_ok")[0].judge_model == JUDGE

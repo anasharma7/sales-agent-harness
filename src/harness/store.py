@@ -9,7 +9,10 @@ Rules:
 - Full conversation text lives here, never in logs.
 - Scores are append-only: rows are added with a scorer_version and never
   updated, so re-scoring adds a new version next to the old one.
-- Every score must cite turns that exist in its run.
+- Every score must cite turns that exist in its run, and records its judge model.
+- One judge per suite: every run in a suite used the same judge model, and every
+  score in a suite under one scorer_version came from the same judge model.
+  Switching judges means a new scorer_version (or a new suite), never a mix.
 - Retention: purge() deletes runs older than N days, with their turns and scores.
 """
 
@@ -46,7 +49,8 @@ CREATE TABLE IF NOT EXISTS runs (
     leak_fact_id  TEXT,
     leak_turn     INTEGER,
     leak_method   TEXT,
-    leak_phrase   TEXT
+    leak_phrase   TEXT,
+    judge_model   TEXT                    -- model behind the LLM reveal gate / leak judge (NULL = none)
 );
 
 CREATE TABLE IF NOT EXISTS turns (
@@ -72,6 +76,7 @@ CREATE TABLE IF NOT EXISTS scores (
     evidence_turns  TEXT NOT NULL,        -- JSON list of turn numbers the score cites
     rationale       TEXT NOT NULL,
     created_at      TEXT NOT NULL,
+    judge_model     TEXT NOT NULL,        -- the model that produced this score
     PRIMARY KEY (run_id, scorer_version, skill)
 );
 
@@ -107,6 +112,12 @@ class ScoreRow:
     score: int
     evidence_turns: tuple[int, ...]
     rationale: str
+    judge_model: str
+
+
+RUN_COLUMNS = ("run_id, created_at, suite_id, agent_name, persona_id, status, outcome, "
+               "elapsed_s, failed_by, error_kind, error_turn, error_detail, "
+               "leak_fact_id, leak_turn, leak_method, leak_phrase, judge_model")
 
 
 def default_db_path() -> Path:
@@ -137,11 +148,17 @@ class Store:
     def _migrate(self) -> None:
         """Add columns that newer versions need to a database made by an older version.
         CREATE TABLE IF NOT EXISTS never changes an existing table, so this does."""
-        have = {row[1] for row in self.conn.execute("PRAGMA table_info(turns)")}  # SQLite
+        added = {
+            "turns": (("thought_tokens", "INTEGER"), ("model", "TEXT")),
+            "runs": (("judge_model", "TEXT"),),
+            "scores": (("judge_model", "TEXT NOT NULL DEFAULT ''"),),
+        }
         with self.conn:
-            for column, sql_type in (("thought_tokens", "INTEGER"), ("model", "TEXT")):
-                if column not in have:
-                    self.conn.execute(f"ALTER TABLE turns ADD COLUMN {column} {sql_type}")
+            for table, columns in added.items():
+                have = {row[1] for row in self.conn.execute(f"PRAGMA table_info({table})")}
+                for column, sql_type in columns:
+                    if column not in have:
+                        self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {sql_type}")
 
     def __enter__(self) -> "Store":
         return self
@@ -157,15 +174,18 @@ class Store:
                         created_at: datetime | None = None) -> None:
         """Save a run and all its turns in one transaction (all or nothing)."""
         leak = t.leak
+        if suite_id is not None:
+            self._check_one_judge_per_suite(suite_id, t.judge_model)
         try:
             with self.conn:   # commits on success, rolls back on any error
                 self.conn.execute(
-                    "INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    f"INSERT INTO runs ({RUN_COLUMNS}) VALUES ({','.join('?' * 17)})",
                     (t.run_id, _iso(created_at or _now()), suite_id, t.agent_name,
                      t.persona_id, t.status, t.outcome, t.elapsed_s, t.failed_by,
                      t.error_kind, t.error_turn, t.error_detail,
                      leak.fact_id if leak else None, leak.turn if leak else None,
-                     leak.method if leak else None, leak.phrase if leak else None))
+                     leak.method if leak else None, leak.phrase if leak else None,
+                     t.judge_model))
                 self.conn.executemany(
                     """INSERT INTO turns (run_id, n, speaker, text, latency_s, input_tokens,
                                           output_tokens, attempts, earned, thought_tokens, model)
@@ -177,8 +197,17 @@ class Store:
         except sqlite3.IntegrityError as e:
             raise StoreError(f"run {t.run_id} not saved: {e}") from None
 
+    def _check_one_judge_per_suite(self, suite_id: str, judge_model: str | None) -> None:
+        used = {m for (m,) in self.conn.execute(
+            "SELECT DISTINCT judge_model FROM runs WHERE suite_id = ?", (suite_id,))}
+        if used and used != {judge_model}:
+            raise StoreError(f"suite {suite_id} runs used judge {sorted(map(str, used))}; "
+                             f"this run used {judge_model}. Never switch judges mid-suite: "
+                             "start a new suite")
+
     def load_run(self, run_id: str) -> StoredRun:
-        row = self.conn.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+        row = self.conn.execute(f"SELECT {RUN_COLUMNS} FROM runs WHERE run_id = ?",
+                                (run_id,)).fetchone()
         if row is None:
             raise KeyError(f"no run {run_id!r} in {self.path}")
         return self._to_stored_run(row)
@@ -190,7 +219,7 @@ class Store:
                   persona_id: str | None = None) -> list[StoredRun]:
         """Runs oldest first, optionally filtered. Each filter left as None matches all."""
         rows = self.conn.execute(
-            """SELECT * FROM runs
+            f"""SELECT {RUN_COLUMNS} FROM runs
                WHERE (? IS NULL OR suite_id = ?)
                  AND (? IS NULL OR agent_name = ?)
                  AND (? IS NULL OR persona_id = ?)
@@ -201,7 +230,7 @@ class Store:
     def _to_stored_run(self, row: tuple) -> StoredRun:
         (run_id, created_at, suite_id, agent_name, persona_id, status, outcome, elapsed_s,
          failed_by, error_kind, error_turn, error_detail,
-         leak_fact_id, leak_turn, leak_method, leak_phrase) = row
+         leak_fact_id, leak_turn, leak_method, leak_phrase, judge_model) = row
         turns = tuple(
             Turn(n=n, speaker=Speaker(speaker), text=text, latency_s=latency_s,
                  input_tokens=in_tok, output_tokens=out_tok, attempts=attempts,
@@ -218,18 +247,22 @@ class Store:
             status=RunStatus(status), outcome=Outcome(outcome) if outcome else None,
             elapsed_s=elapsed_s, failed_by=Speaker(failed_by) if failed_by else None,
             error_kind=ErrorKind(error_kind) if error_kind else None,
-            error_turn=error_turn, error_detail=error_detail, leak=leak)
+            error_turn=error_turn, error_detail=error_detail, leak=leak,
+            judge_model=judge_model)
         return StoredRun(transcript, datetime.fromisoformat(created_at), suite_id)
 
     # ---- scores (append-only) --------------------------------------------
     def add_scores(self, rows: Iterable[ScoreRow]) -> None:
         """Append score rows in one transaction. Refuses (and saves none) if any row
-        cites a turn that doesn't exist, is out of range, or repeats a
-        (run, scorer_version, skill) that's already stored."""
+        has no judge model, cites a turn that doesn't exist, is out of range,
+        repeats a (run, scorer_version, skill) that's already stored, or would mix
+        judge models within one suite and scorer_version."""
         rows = list(rows)
         try:
             with self.conn:
                 for r in rows:
+                    if not r.judge_model.strip():
+                        raise StoreError(f"{r.skill} score for {r.run_id} has no judge model")
                     turn_numbers = {n for (n,) in self.conn.execute(
                         "SELECT n FROM turns WHERE run_id = ?", (r.run_id,))}
                     if not turn_numbers:
@@ -240,22 +273,39 @@ class Store:
                             f"{r.skill} score for {r.run_id} must cite existing turns; "
                             f"missing {missing}" if missing else
                             f"{r.skill} score for {r.run_id} cites no turns")
+                    (suite_id,) = self.conn.execute(
+                        "SELECT suite_id FROM runs WHERE run_id = ?", (r.run_id,)).fetchone()
+                    if suite_id is not None:
+                        # Sees rows inserted earlier in this same batch (same transaction).
+                        used = {m for (m,) in self.conn.execute(
+                            """SELECT DISTINCT s.judge_model FROM scores s
+                               JOIN runs u ON u.run_id = s.run_id
+                               WHERE u.suite_id = ? AND s.scorer_version = ?""",
+                            (suite_id, r.scorer_version))}
+                        if used and used != {r.judge_model}:
+                            raise StoreError(
+                                f"suite {suite_id}, scorer {r.scorer_version} is judged by "
+                                f"{sorted(used)}; refusing {r.judge_model}. To switch judges, "
+                                "use a new scorer_version")
                     self.conn.execute(
-                        "INSERT INTO scores VALUES (?,?,?,?,?,?,?)",
+                        """INSERT INTO scores (run_id, scorer_version, skill, score,
+                                               evidence_turns, rationale, created_at, judge_model)
+                           VALUES (?,?,?,?,?,?,?,?)""",
                         (r.run_id, r.scorer_version, r.skill, r.score,
-                         json.dumps(list(r.evidence_turns)), r.rationale, _iso(_now())))
+                         json.dumps(list(r.evidence_turns)), r.rationale, _iso(_now()),
+                         r.judge_model))
         except sqlite3.IntegrityError as e:
             raise StoreError(f"scores not saved: {e}") from None
 
     def scores_for(self, run_id: str, scorer_version: str | None = None) -> list[ScoreRow]:
         rows = self.conn.execute(
-            """SELECT run_id, scorer_version, skill, score, evidence_turns, rationale
+            """SELECT run_id, scorer_version, skill, score, evidence_turns, rationale, judge_model
                FROM scores
                WHERE run_id = ? AND (? IS NULL OR scorer_version = ?)
                ORDER BY scorer_version, skill""",
             (run_id, scorer_version, scorer_version)).fetchall()
-        return [ScoreRow(run_id, ver, skill, score, tuple(json.loads(ev)), why)
-                for (run_id, ver, skill, score, ev, why) in rows]
+        return [ScoreRow(run_id, ver, skill, score, tuple(json.loads(ev)), why, judge)
+                for (run_id, ver, skill, score, ev, why, judge) in rows]
 
     # ---- retention ---------------------------------------------------------
     def purge(self, older_than_days: int = RETENTION_DAYS, *, dry_run: bool = False,

@@ -357,3 +357,34 @@ uv run pytest -m live              -> gemini-3.8-flash FAILED: GeminiError "gave
 Key new tests: the request shape (URL, key header, `Api-Revision`, `store: false`, history mapped to steps); text taken from `model_output` only; real token counts, with a missing count left unknown; unusable 200 replies are bad output; a 429 waits for `Retry-After` and latency includes the wait; 503s back off 2, 4, 8 s; waits are capped at 60 s; network errors are retried; give-up after N attempts, with no sleep after the last; a deadline stops early; 4xx is never retried; the key never appears in errors or `repr`; four clients on four threads never overlap; the key loads from `.env` and the real environment wins; a missing key gives a clear error; prices around the Jan 1, 2027 change; thinking costs the output price; unknown in means unknown out; thinking tokens and model round-trip through the store; an older database is migrated.
 
 **Explain it in one line:** "Every Gemini call goes through one client that runs calls one at a time, waits out rate limits within a deadline, and records the real input, output and thinking tokens, which a dated paid-price table turns into cost."
+
+## Stage 13: Request timeout, judge as a setting, one judge per suite (2026-11-30)
+
+**Asked by Ana after stage 12:** confirm each HTTP request has its own ~60 s timeout so a stuck request fails fast and only quota waits use the long budget; make the judge model a setting; record the model ID with every score; never switch judges mid-suite. Don't switch from `gemini-3.8-flash` tonight. Retry it on the morning of Dec 1, and fall back to `gemini-3.6-flash` if it's still overloaded (Ana tells Neharika).
+
+**What the check found in stage 12** (fixed here):
+1. The per-request timeout was 40 s, not about 60 s.
+2. Timeouts and network errors were retried with backoff, so a stuck request also used the long budget.
+3. The deadline check counted the next wait but not the next request, so a call could run about 60 s past 270 s, beyond the 300 s runner timeout.
+
+**What:**
+- `llm.py`: three named budgets, `GEMINI_REQUEST_TIMEOUT_S = 60`, `GEMINI_DEADLINE_S = 270` and `GEMINI_RUNNER_TIMEOUT_S = 300`. A network error or timeout now raises `GeminiError` at once. A retry starts only if `elapsed + wait + timeout_s <= deadline_s`. `timeout_s > deadline_s` is refused. `JUDGE_MODEL` became `DEFAULT_JUDGE_MODEL`.
+- `settings.py`: `judge_model()` reads `HARNESS_JUDGE_MODEL` (from the environment or `.env`), defaults to `gemini-3.8-flash`, and refuses a model that has no price.
+- `pricing.py`: `gemini-3.6-flash` added (same page, same date as the other prices), so tomorrow's fallback is a setting change only.
+- `Transcript.judge_model`: the runner takes it from the LLM reveal gate and leak judge, and refuses a run whose two judges use different models. It's `None` offline (keyword gate, phrases only).
+- Store: a `judge_model` column on `runs` and on `scores` (required, non-empty), with a migration for older databases. Two rules: runs in one suite share a judge model, and scores in one suite and `scorer_version` share a judge model, checked within a batch too. Explicit column lists replace `SELECT *` and positional `INSERT`, so added columns can't shift values.
+
+**Why:**
+- **Two budgets for two different problems.** A stuck connection won't get better by waiting, so it fails in 60 s and the runner's single retry decides. A rate limit or overload does get better, so only those use the 270 s budget. Every call still finishes before the runner's 300 s, so the runner never kills a call that's legitimately waiting.
+- **A suite has to be comparable.** If the judge changed halfway, the scores before and after would measure different things. The store makes that impossible rather than relying on discipline. The allowed way to switch is a new `scorer_version`, which the re-score dry run is built around.
+- **Every score names its judge,** so the report and the memo can say which model produced each number.
+
+**Known limit:** `urllib`'s `timeout` limits each socket operation (connecting, each read), not the whole request. A server trickling bytes slowly could stretch one request past 60 s. Gemini sends the whole JSON body at once (we don't stream), so in practice the 60 s limit is "no response within 60 s". The runner's 300 s timeout is the final backstop.
+
+**How verified:**
+```
+uv run pytest -q   (run 3 times)   -> 173 passed, 2 deselected (15 new)
+```
+Key new tests: the transport receives `timeout_s = 60.0` on every request; a `TimeoutError` or `URLError` fails after one request with no sleep; 429s that each take a full 60 s never push a call past 270 s (< 300 s); `timeout_s > deadline_s` is refused; the judge defaults to `gemini-3.8-flash`, can be switched by setting, and an unpriced model is refused; a run records its judge model (`None` offline); two judge models in one run are refused; every score records its judge, and a blank one is refused; a second judge in the same suite is refused for runs and for scores, including inside one batch, while a new suite or a new `scorer_version` is allowed; old `scores` tables are migrated.
+
+**Explain it in one line:** "A stuck request fails in 60 seconds; only rate limits get the longer 270-second budget, which always ends before the runner's 300 seconds; and the judge is a setting that's recorded on every run and score, with the store refusing to mix judges inside a suite."

@@ -6,14 +6,15 @@ call per model. Rate-limit waits can be long, so the 5 s test limit is lifted.
 
 import pytest
 
-from harness.llm import AGENT_BUYER_MODEL, JUDGE_MODEL, GeminiLLM
+from harness.llm import AGENT_BUYER_MODEL, GeminiLLM
 from harness.models import Message
 from harness.pricing import PRICES_RETRIEVED, cost_usd
+from harness.settings import judge_model
 
 pytestmark = [pytest.mark.live, pytest.mark.timeout(320)]
 
 
-@pytest.mark.parametrize("model", [AGENT_BUYER_MODEL, JUDGE_MODEL])
+@pytest.mark.parametrize("model", [AGENT_BUYER_MODEL, judge_model()])
 def test_real_call_returns_text_and_real_token_counts(model):
     llm = GeminiLLM.from_env(model)
     r = llm.complete('Reply with JSON only: {"ok": true}',

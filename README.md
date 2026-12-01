@@ -61,7 +61,9 @@ All model calls go to the **Gemini API free tier** (Google AI Studio key in `.en
 | Role | Model |
 |---|---|
 | Agents and buyers | `gemini-3.5-flash-lite` |
-| Judge: scorer, reveal gate, leak check | `gemini-3.8-flash` |
+| Judge: scorer, reveal gate, leak check | `gemini-3.8-flash` by default; a setting: `HARNESS_JUDGE_MODEL` (env or `.env`). `gemini-3.6-flash` is the agreed fallback |
+
+**One judge per suite.** Read the judge setting once when a suite starts. Every run records its judge model, and every score records the model that produced it. The store refuses a run whose judge differs from earlier runs in the same suite, and a score whose judge differs from other scores in the same suite and `scorer_version`. To switch judges, start a new suite or a new `scorer_version`, never a mix.
 
 **The judge is the same model family as the agents and buyers.** A judge from another family would reduce the risk of it favoring text written the way it writes; we accept that risk because no other key is available, and the memo says so.
 
@@ -69,7 +71,10 @@ All model calls go to the **Gemini API free tier** (Google AI Studio key in `.en
 
 `GeminiLLM` (`llm.py`) calls Google's Interactions API (`POST /v1beta/interactions`, `Api-Revision: 2026-05-20`) over plain HTTPS:
 - **One call at a time** across the whole process, rate-limit waits included.
-- **Backoff** on 429 and 5xx or a network error: Google's `Retry-After` if sent, else 2 s doubling to 60 s; up to 6 attempts and never past 270 s in total, then a clear `GeminiError`. Bad requests (400/401/403/404) fail at once. Real runs must give the runner a per-call timeout above that (`GEMINI_RUNNER_TIMEOUT_S` = 300 s).
+- **Two time budgets, kept apart** (constants at the top of the Gemini section in `llm.py`):
+  - **60 s per HTTP request** (`GEMINI_REQUEST_TIMEOUT_S`). A stuck request or network error fails at once with `GeminiError`, with no backoff; the runner's own single retry still applies.
+  - **270 s per call** (`GEMINI_DEADLINE_S`), used only to wait out rate limits and overload (429/5xx): Google's `Retry-After` if sent, else 2 s doubling to 60 s, up to 6 attempts. A retry starts only if its wait plus a full 60 s request still fits, so a call never runs past 270 s.
+  - Real runs give the runner a per-call timeout of **300 s** (`GEMINI_RUNNER_TIMEOUT_S`), above the deadline, so a quota wait is never mistaken for a hung model. Bad requests (400/401/403/404) fail at once.
 - **Real token counts** from each response: input, output and thinking. A missing count stays unknown; it's never estimated.
 
 **Cost** = those token counts × Gemini's **paid** prices from a dated table (`pricing.py`, read from aistudio.google.com/docs/pricing on 2026-11-30), priced for the date of the run. Thinking tokens are billed at the output price. We run on the free tier, so $0 is actually billed; the figure shows what the paid tier would cost. Unknown tokens or an unpriced model show "unknown", never a partial total.
@@ -77,6 +82,7 @@ All model calls go to the **Gemini API free tier** (Google AI Studio key in `.en
 | Model | Input / 1M tokens | Output (incl. thinking) / 1M |
 |---|---|---|
 | `gemini-3.8-flash` | $0.75 to 2026-12-31, then $1.50 | $3.75 to 2026-12-31, then $7.50 |
+| `gemini-3.6-flash` (fallback judge) | $0.75 to 2026-12-31, then $1.50 | $3.75 to 2026-12-31, then $7.50 |
 | `gemini-3.5-flash-lite` | $0.30 | $2.50 |
 
 ## Where data lives
@@ -121,9 +127,10 @@ src/harness/
   store.py             SQLite store: runs, turns, append-only scores, purge
   pricing.py           dated Gemini paid-price table, cost_usd()
   env.py               reads .env into the environment (real environment wins)
+  settings.py          judge_model(): the judge setting (HARNESS_JUDGE_MODEL)
   fake_scripts.py      scripted FAKE conversations, one per buyer
   cli.py               `harness` command (thin wrapper)
-tests/                 158 offline tests (FakeLLM, fake HTTP transport, temp databases) + 2 opt-in live
+tests/                 173 offline tests (FakeLLM, fake HTTP transport, temp databases) + 2 opt-in live
 CHANGES.md             decision log: what, why, how verified, per stage
 ```
 
@@ -139,7 +146,7 @@ CHANGES.md             decision log: what, why, how verified, per stage
 | 6. Re-scoring with a dry run | **Storage ready:** scores are append-only with a `scorer_version`, so a new version sits next to the old one. The `rescore` command and dry-run diff come with the scorer |
 | 7. Cost and time | **Per call done:** real input/output/thinking tokens and latency (rate-limit waits counted separately) from Gemini; dated paid-price table; cost per run in the summary. Judge-call cost per run and per-suite totals come with real runs |
 | 8. Leaks fail the test; safe logging | **Leak detection done:** phrase layer + optional judge; a planted leaky buyer is flagged at the exact turn and the run ends `ended_leak` (exit 1). Transcripts live only in the store, with 30-day retention and `harness purge`. Structured logging: not started. `error_detail` and the leak record never hold transcript text |
-| 9. Deterministic tests | **Done so far:** 158 tests, offline, no API key. Scoring and re-scoring tests come with that code |
+| 9. Deterministic tests | **Done so far:** 173 tests, offline, no API key. Scoring and re-scoring tests come with that code |
 
 The Gemini client is built and tested, but `harness run` doesn't use it yet (next step: first real conversations). Without `--fake` it says so and exits with code 2.
 

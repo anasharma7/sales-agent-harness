@@ -39,6 +39,11 @@ PRICES: dict[str, tuple[PriceBand, ...]] = {
         PriceBand(Decimal("0.75"), Decimal("3.75"), valid_to=date(2026, 12, 31)),
         PriceBand(Decimal("1.50"), Decimal("7.50"), valid_from=date(2027, 1, 1)),
     ),
+    # Fallback judge if gemini-3.8-flash stays overloaded (Ana, Nov 30). Same source and date.
+    "gemini-3.6-flash": (
+        PriceBand(Decimal("0.75"), Decimal("3.75"), valid_to=date(2026, 12, 31)),
+        PriceBand(Decimal("1.50"), Decimal("7.50"), valid_from=date(2027, 1, 1)),
+    ),
     # Agents and buyers.
     "gemini-3.5-flash-lite": (
         PriceBand(Decimal("0.30"), Decimal("2.50")),

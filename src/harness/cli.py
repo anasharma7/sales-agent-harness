@@ -7,13 +7,13 @@ here could be called from any of them.
 import argparse
 import sys
 import textwrap
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from harness import __version__
 from harness.agents import AGENT_KINDS, make_agent
 from harness.buyer import Buyer
-from harness.fake_scripts import SCRIPTS, fake_llms
+from harness.fake_scripts import SCRIPTS, CannedLLM, fake_llms
 from harness.gate import KeywordGate, LLMRevealGate
 from harness.leak import LLMLeakJudge
 from harness.llm import (AGENT_BUYER_MODEL, GEMINI_RUNNER_TIMEOUT_S, GeminiLLM, LLMClient,
@@ -21,9 +21,15 @@ from harness.llm import (AGENT_BUYER_MODEL, GEMINI_RUNNER_TIMEOUT_S, GeminiLLM, 
 from harness.models import Phase, Progress, RunStatus, Speaker, Step, Transcript
 from harness.personas import Persona, load_personas, load_scenario
 from harness.pricing import PRICES_RETRIEVED, cost_usd, total_cost_usd
+from harness.personas import REPO_ROOT
+from harness.report import build_report, render_html
 from harness.runner import DEFAULT_MAX_TURNS, DEFAULT_TIMEOUT_S, run_conversation
+from harness.scorer import SCORER_VERSION, Scorer
 from harness.settings import SettingsError, judge_model
 from harness.store import RETENTION_DAYS, Store, default_db_path
+from harness.suite import format_preview, run_suite, score_suite
+
+REPORTS_DIR = REPO_ROOT / "reports"
 
 FAKE_BANNER = ("=== FAKE MODE: scripted lines, no model calls. "
                "Shows the plumbing, not agent quality. ===")
@@ -56,6 +62,40 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--no-save", action="store_true", help="don't save the run to the database")
     _add_db_arg(run)
 
+    suite = commands.add_parser(
+        "suite", help="run every agent against every buyer, score the runs, write the report")
+    suite.add_argument("--suite-id", default=None,
+                       help="name for this suite; reuse a name to continue an interrupted suite")
+    suite.add_argument("--runs", type=int, default=5,
+                       help="valid conversations per agent-buyer pair (default 5)")
+    suite.add_argument("--fake", action="store_true",
+                       help="scripted conversations and canned scores (offline sample)")
+    suite.add_argument("--offline-judges", action="store_true",
+                       help="conversations use the keyword gate and phrase leak check "
+                            "(no judge calls); scoring still uses the judge model")
+    suite.add_argument("--max-turns", type=int, default=DEFAULT_MAX_TURNS)
+    suite.add_argument("--no-score", action="store_true", help="run conversations only")
+    _add_scoring_args(suite)
+    suite.add_argument("--out", type=Path, default=None, help="where to write the HTML report")
+    _add_db_arg(suite)
+
+    score = commands.add_parser("score", help="score a suite's runs, or preview a re-score")
+    score.add_argument("--suite-id", default=None, help="default: the newest suite")
+    score.add_argument("--fake", action="store_true", help="canned scores (offline)")
+    score.add_argument("--dry-run", action="store_true",
+                       help="score, print old vs. new, and save nothing")
+    score.add_argument("--compare-to", default=None, metavar="VERSION",
+                       help="with --dry-run: the saved scorer version to compare against")
+    _add_scoring_args(score)
+    _add_db_arg(score)
+
+    report = commands.add_parser("report", help="write the HTML readiness report for a suite")
+    report.add_argument("--suite-id", default=None, help="default: the newest suite")
+    report.add_argument("--scorer-version", default=None,
+                        help="default: the newest version that scored this suite")
+    report.add_argument("--out", type=Path, default=None)
+    _add_db_arg(report)
+
     show = commands.add_parser("show", help="print a saved run")
     show.add_argument("run_id")
     _add_db_arg(show)
@@ -67,6 +107,14 @@ def build_parser() -> argparse.ArgumentParser:
                        help="only count what would be deleted")
     _add_db_arg(purge)
     return parser
+
+
+def _add_scoring_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--scorer-version", default=SCORER_VERSION,
+                   help=f"label saved with every score (default {SCORER_VERSION}); "
+                        "a re-score uses a new label and never overwrites")
+    p.add_argument("--timeout", type=float, default=None,
+                   help="seconds allowed per model call")
 
 
 def _add_db_arg(p: argparse.ArgumentParser) -> None:
@@ -248,6 +296,130 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 1 if t.status in (RunStatus.ENDED_ERROR, RunStatus.ENDED_LEAK) else 0
 
 
+def real_scorer_llm() -> LLMClient:
+    """The judge client that scores conversations. One small function so tests can swap it."""
+    return GeminiLLM.from_env(judge_model())
+
+
+def _newest_suite(store: Store) -> str | None:
+    suites = store.suites()
+    return suites[0][0] if suites else None
+
+
+def _write_report(store: Store, suite_id: str, scorer_version: str, out: Path | None) -> Path:
+    data = build_report(store, suite_id=suite_id, scorer_version=scorer_version,
+                        personas=load_personas(), scenario=load_scenario())
+    path = out or REPORTS_DIR / f"{suite_id}.html"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(render_html(data), encoding="utf-8")
+    return path
+
+
+def _score(store: Store, args: argparse.Namespace, suite_id: str, fake: bool) -> int:
+    """Score a suite (or preview a re-score). Returns an exit code."""
+    try:
+        llm = CannedLLM() if fake else real_scorer_llm()
+    except (MissingKeyError, SettingsError) as e:
+        print(f"Can't score: {e}", file=sys.stderr)
+        return 2
+    scorer = Scorer(llm, load_scenario(), version=args.scorer_version)
+    dry_run = getattr(args, "dry_run", False)
+    compare_to = getattr(args, "compare_to", None)
+    print(f"Scoring suite {suite_id} with scorer {scorer.version} "
+          f"(judge: {scorer.judge_model}), one conversation at a time...")
+    result = score_suite(
+        store, scorer, load_personas(), suite_id=suite_id, dry_run=dry_run,
+        compare_to=compare_to,
+        timeout_s=args.timeout or (DEFAULT_TIMEOUT_S if fake else GEMINI_RUNNER_TIMEOUT_S))
+    if dry_run:
+        print(format_preview(result, scorer.version, compare_to))
+    else:
+        print(f"Scored {result.scored} conversation(s); {result.already} already had "
+              f"{scorer.version} scores; {len(result.failed)} could not be scored.")
+    if result.stopped_by_quota:
+        print("Stopped: the judge model's daily free-tier limit is used up. Run the same "
+              "command again tomorrow; it continues where it stopped.", file=sys.stderr)
+    return 1 if result.failed else 0
+
+
+def cmd_suite(args: argparse.Namespace) -> int:
+    if args.runs < 1:
+        print("--runs must be at least 1", file=sys.stderr)
+        return 2
+    scenario, personas = load_scenario(), load_personas()
+    suite_id = args.suite_id or f"suite-{datetime.now():%Y%m%d-%H%M%S}"
+    gate, leak_judge = None, None
+    if args.fake:
+        timeout_s = args.timeout or DEFAULT_TIMEOUT_S
+        print(FAKE_BANNER)
+    else:
+        try:
+            agent_llm, buyer_llm, judge_llm = real_llms(args.offline_judges)
+        except (MissingKeyError, SettingsError) as e:
+            print(f"Can't start a real suite: {e}\nUse --fake for the offline sample.",
+                  file=sys.stderr)
+            return 2
+        if judge_llm is not None:
+            gate, leak_judge = LLMRevealGate(judge_llm), LLMLeakJudge(judge_llm)
+        else:
+            gate = KeywordGate()
+        timeout_s = args.timeout or GEMINI_RUNNER_TIMEOUT_S
+        print(real_banner(agent_llm, judge_llm))
+
+    def run_one(persona: Persona, kind: str) -> Transcript:
+        if args.fake:   # a fresh script per conversation: FakeLLM replays each line once
+            a_llm, b_llm = fake_llms(persona.id)
+        else:
+            a_llm, b_llm = agent_llm, buyer_llm
+        agent = make_agent(kind, scenario, a_llm, buyer_name=persona.name,
+                           buyer_role=persona.role)
+        return run_conversation(agent, Buyer(persona, scenario, b_llm),
+                                max_turns=args.max_turns, call_timeout_s=timeout_s,
+                                gate=gate, leak_judge=leak_judge)
+
+    total = len(personas) * len(AGENT_KINDS) * args.runs
+    print(f"Suite {suite_id}: {len(AGENT_KINDS)} agents x {len(personas)} buyers x "
+          f"{args.runs} runs = {total} conversations, one after another.")
+    with Store(args.db) as store:
+        result = run_suite(store, suite_id=suite_id, personas=list(personas.values()),
+                           agent_kinds=AGENT_KINDS, runs=args.runs, run_one=run_one)
+        print(f"Conversations: {result.valid} new valid, {result.skipped} already saved, "
+              f"{result.excluded} excluded.")
+        for pair in result.short:
+            print(f"  short: {pair}", file=sys.stderr)
+        if result.stopped_by_quota:
+            print("Stopped: a model's daily free-tier limit is used up. Run the same command "
+                  f"with --suite-id {suite_id} tomorrow to continue.", file=sys.stderr)
+        code = 0
+        if not args.no_score:
+            code = _score(store, args, suite_id, args.fake)
+        path = _write_report(store, suite_id, args.scorer_version, args.out)
+    print(f"\nReport: {path}")
+    return 1 if (result.short or result.stopped_by_quota) else code
+
+
+def cmd_score(args: argparse.Namespace) -> int:
+    with Store(args.db) as store:
+        suite_id = args.suite_id or _newest_suite(store)
+        if suite_id is None:
+            print("No suite saved yet. Run `harness suite` first.", file=sys.stderr)
+            return 2
+        return _score(store, args, suite_id, args.fake)
+
+
+def cmd_report(args: argparse.Namespace) -> int:
+    with Store(args.db) as store:
+        suite_id = args.suite_id or _newest_suite(store)
+        if suite_id is None or not store.list_runs(suite_id=suite_id):
+            print("No such suite saved. Run `harness suite` first.", file=sys.stderr)
+            return 2
+        versions = store.scorer_versions(suite_id)
+        version = args.scorer_version or (versions[-1] if versions else SCORER_VERSION)
+        path = _write_report(store, suite_id, version, args.out)
+    print(f"Report for suite {suite_id} (scorer {version}): {path}")
+    return 0
+
+
 def cmd_show(args: argparse.Namespace) -> int:
     with Store(args.db) as store:
         try:
@@ -283,6 +455,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "run":
         return cmd_run(args)
+    if args.command == "suite":
+        return cmd_suite(args)
+    if args.command == "score":
+        return cmd_score(args)
+    if args.command == "report":
+        return cmd_report(args)
     if args.command == "show":
         return cmd_show(args)
     if args.command == "purge":

@@ -87,6 +87,20 @@ CREATE TABLE IF NOT EXISTS scores (
     PRIMARY KEY (run_id, scorer_version, skill)
 );
 
+-- One row per scoring call: what it cost to score a run with one scorer version.
+CREATE TABLE IF NOT EXISTS score_calls (
+    run_id          TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
+    scorer_version  TEXT NOT NULL,
+    judge_model     TEXT NOT NULL,
+    input_tokens    INTEGER,              -- NULL = not reported; never estimated
+    output_tokens   INTEGER,
+    thought_tokens  INTEGER,
+    latency_s       REAL NOT NULL,        -- wall time, rate-limit waits included
+    wait_s          REAL NOT NULL,
+    created_at      TEXT NOT NULL,
+    PRIMARY KEY (run_id, scorer_version)
+);
+
 CREATE INDEX IF NOT EXISTS runs_created_at ON runs (created_at);
 CREATE INDEX IF NOT EXISTS runs_suite ON runs (suite_id);
 
@@ -120,6 +134,19 @@ class ScoreRow:
     evidence_turns: tuple[int, ...]
     rationale: str
     judge_model: str
+
+
+@dataclass(frozen=True)
+class ScoreCall:
+    """Tokens and time of the one judge call that scored a run."""
+    run_id: str
+    scorer_version: str
+    judge_model: str
+    input_tokens: int | None
+    output_tokens: int | None
+    thought_tokens: int | None
+    latency_s: float
+    wait_s: float
 
 
 RUN_COLUMNS = ("run_id, created_at, suite_id, agent_name, persona_id, status, outcome, "
@@ -325,6 +352,45 @@ class Store:
             (run_id, scorer_version, scorer_version)).fetchall()
         return [ScoreRow(run_id, ver, skill, score, tuple(json.loads(ev)), why, judge)
                 for (run_id, ver, skill, score, ev, why, judge) in rows]
+
+    def add_scoring(self, rows: Iterable[ScoreRow], call: ScoreCall) -> None:
+        """Save one run's scores and the cost of scoring it. If the scores are
+        refused, the cost row is removed too, so the two never disagree."""
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO score_calls VALUES (?,?,?,?,?,?,?,?,?)",
+                (call.run_id, call.scorer_version, call.judge_model, call.input_tokens,
+                 call.output_tokens, call.thought_tokens, call.latency_s, call.wait_s,
+                 _iso(_now())))
+        try:
+            self.add_scores(rows)
+        except StoreError:
+            with self.conn:
+                self.conn.execute(
+                    "DELETE FROM score_calls WHERE run_id = ? AND scorer_version = ?",
+                    (call.run_id, call.scorer_version))
+            raise
+
+    def score_calls(self, suite_id: str, scorer_version: str) -> list[ScoreCall]:
+        rows = self.conn.execute(
+            """SELECT c.run_id, c.scorer_version, c.judge_model, c.input_tokens,
+                      c.output_tokens, c.thought_tokens, c.latency_s, c.wait_s
+               FROM score_calls c JOIN runs r ON r.run_id = c.run_id
+               WHERE r.suite_id = ? AND c.scorer_version = ?""",
+            (suite_id, scorer_version)).fetchall()
+        return [ScoreCall(*row) for row in rows]
+
+    def scorer_versions(self, suite_id: str) -> list[str]:
+        """Scorer versions that have scored at least one run of this suite."""
+        return [v for (v,) in self.conn.execute(
+            """SELECT DISTINCT s.scorer_version FROM scores s JOIN runs r ON r.run_id = s.run_id
+               WHERE r.suite_id = ? ORDER BY s.scorer_version""", (suite_id,))]
+
+    def suites(self) -> list[tuple[str, int, str]]:
+        """(suite_id, number of runs, first run's time), newest suite first."""
+        return list(self.conn.execute(
+            """SELECT suite_id, COUNT(*), MIN(created_at) FROM runs
+               WHERE suite_id IS NOT NULL GROUP BY suite_id ORDER BY MIN(created_at) DESC"""))
 
     # ---- retention ---------------------------------------------------------
     def purge(self, older_than_days: int = RETENTION_DAYS, *, dry_run: bool = False,

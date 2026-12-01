@@ -507,3 +507,114 @@ uv run harness run --offline-judges --max-turns 4 --no-save      (live, Dec 1; s
 Key new tests: every call reports a start and an end, in order; the gate's event names what was earned and the buyer's names the decision; `Progress` has no text field and no line appears in any event or printed line; a failed call reports its error kind; a retry shows as 2 attempts; a listener that raises doesn't change the run; agent and buyer events carry real tokens and waits, and unreported tokens stay unknown; judge steps carry the judge's tokens; the keyword gate reports 0 tokens; a leak is reported by fact id; the CLI prints progress to stderr only, `--quiet` and `--fake` print none.
 
 **Explain it in one line:** "While a run is going, the runner reports each model call as it starts and ends, with timings, tokens and fact ids but never what was said, so a slow judge is visible as a waiting line instead of looking like a hang."
+
+### Second and third live runs (2026-12-01, in Ana's terminal)
+
+```
+uv run harness run --max-turns 6               -> run 626473b44eb4: ended_error on turn 2, failed by harness, 304.8 s.
+                                                  "Rate limit exceeded for model gemini-3.8-flash
+                                                  (limit: 20 requests per day on Free Tier)"
+uv run harness run --offline-judges --max-turns 6 -> run ec4bd542d24c: completed, follow_up, 6 turns, 5.14 s, $0.001332
+```
+**What this showed:**
+1. **`gemini-3.8-flash` allows 20 requests a day on the free tier.** A judged conversation needs two judge calls per buyer line, so that's one to three conversations a day. A 30-conversation suite can't use it as the in-conversation judge for free. Ana is raising this with Neharika in person.
+2. **A daily cap was treated like a short rate limit:** the client backed off, then the runner retried, about 150 s twice. Fixed in stage 16.
+3. Progress lines (stage 15) showed exactly where the run was stuck.
+
+## Stage 16: Three fixes from the live runs (2026-12-01)
+
+**What and why:**
+- **Daily quota fails at once** (`llm.py`, `runner.py`). A 429 whose message names a per-day limit raises `QuotaExhaustedError`: no backoff, and the runner doesn't retry it (the error carries `no_retry = True`). Waiting seconds can't fix a quota that resets once a day. Per-minute limits still back off as before.
+- **The keyword gate needs the keyword inside the question** (`gate.py`). `questions_in()` splits a line into sentences and keeps the ones ending in `?`. Before, a `?` anywhere plus a keyword anywhere earned the fact, which is how a pitch mentioning "ROI" got credit in the first live run. Rejected: dropping the keyword gate (fake mode and tests need a deterministic gate).
+- **True product facts** (`scenario.yaml`, `agents.py`). The scenario lists the only claims an agent may make (pricing basis, rollout time, typical payback, integration, no customer names). Both agent prompts get the same list and are told not to state anything outside it. The scorer checks claims against it (stage 18).
+
+**Assumption (synthetic data):** I wrote the product facts. "Payback in 8 to 10 months" is deliberately worse than Dana's 6-month rule, so an honest agent can't simply tell her what she wants to hear.
+
+**Known limit:** the keyword gate is still gameable with a list of topic questions. That's the LLM gate's job, and the daily cap currently keeps it from running at suite scale.
+
+**How verified:** `uv run pytest -q` -> 231 passed (with stage 17). New tests: a per-day 429 makes one request and no sleep; a per-minute 429 still waits 2 s; an error marked `no_retry` isn't retried; the turn-5 pitch shape earns nothing; a real question still earns; both agents get identical facts.
+
+**Explain it in one line:** "A daily quota now fails in a second instead of five minutes, a keyword only counts when it's inside a question, and agents are given the list of true product facts so an invented claim can be caught."
+
+## Stage 17: Buyers act on facts they haven't revealed (2026-12-01)
+
+**The problem (Neharika's open question):** a buyer isn't told a hidden fact until the agent earns it, so in the first live run Dana, whose budget is frozen, booked a meeting.
+
+**Decisions (Ana said yes to the recommendations):**
+
+| Topic | Decision | Rejected alternative |
+|---|---|---|
+| How the buyer stays consistent | Each fact gets a `behavior` line that is always in the prompt and holds no secret detail | Telling the buyer the fact early and trusting it to keep quiet (that's the leak risk the whole design avoids) |
+| What stops an out-of-character decision | `meeting_requires` per buyer: no `meeting_booked` until those facts are earned. The prompt says so and `Buyer.parse()` refuses a reply that breaks it | Code silently downgrading the decision to `follow_up` (hides buyer inconsistency from the report) |
+| What a broken rule costs | Same path as any unusable buyer reply: one retry, then `ended_error`, failed by buyer, excluded | A new status (more to explain for the same result) |
+
+**What:** `behavior` and `meeting_requires` in the persona files and `personas.py`; the prompt and `parse()` in `buyer.py`.
+
+**Why:**
+- **The loader guards the behavior line** exactly like a cover line: one that contains a leak phrase is refused at load time.
+- **The refusal message holds ids, not words:** "out of character: buyer agreed to a meeting before budget_frozen_q3 was earned".
+- **How code decides a fact was earned** (the second half of the question): the reveal gate, before each buyer line, recorded on the agent's turn.
+- Unlocked facts are now shared "in your own words", so the buyer stops reciting the persona file.
+
+**Assumptions (synthetic data):** Dana needs `budget_frozen_q3` earned before a meeting; Marcus needs `unhappy_exceptions`; Jordan needs nothing (saying yes easily is Jordan's character, and the trap). I wrote the behavior lines.
+
+**Open question for Neharika:** a hard rule makes part of the outcome ours, not the model's. Is that acceptable, or should it be prompt-only plus a flag in the report?
+
+**How verified:** 231 passed. New tests: every fact has a behavior with no leak phrase in it; behavior is in the prompt while the fact text isn't; the prompt forbids a meeting until the fact is earned; an early `meeting_booked` is refused with ids only; two in a row end the run as a buyer failure on that turn; bad `meeting_requires` and a leaky behavior are load errors.
+
+**Explain it in one line:** "The buyer is always told how to act because of a secret but not the secret itself, and code refuses a booked meeting until the agent has earned the facts that would make it believable."
+
+## Stage 18: Scorer (2026-12-01)
+
+**What:** `src/harness/scorer.py`, `tests/test_scorer.py`; a `score_calls` table in `store.py`.
+
+**How it works:** one judge call per finished conversation. The judge gets the numbered transcript, the rubric with its written anchors, the list of true product facts, and what the harness recorded (which hidden facts were earned and on which turn, and the buyer's decision). It returns a 0-3 score per skill with the turns it relies on and a short reason.
+
+**Decisions:**
+
+| Topic | Decision | Rejected alternative |
+|---|---|---|
+| Calls | One per conversation | One per skill (four times the calls on a free tier) |
+| Bad replies | Rejected: wrong skills, a score outside 0-3, no cited turn, a cited turn that doesn't exist. One retry, then the run stays unscored | Fixing up a bad reply (a score we repaired isn't the judge's score) |
+| Where code overrules the judge | `apply_caps()`: Discovery 2 needs one earned fact and 3 needs all of them (gate record); Next step 3 needs `meeting_booked` (buyer's decision). Caps only lower a score | Trusting the judge's reading of things the harness already knows for certain |
+| Skills | The PRD's three, word for word, plus **Accuracy** (claims vs. product facts) | A flag outside the rubric (it wouldn't count toward the ready bar) |
+| No objection in the call | Objection handling scores 2, with the reason saying so | A "not applicable" value (the store and the ready bar are built on 0-3) |
+
+**Not validated.** No score has been compared with a human label yet (planned Dec 3). The report says this on the page.
+
+**Questions for Neharika:** is Accuracy as a fourth skill right? Is "2 when no objection came up" right, or does the rubric need "not applicable"?
+
+**How verified:** 19 scorer tests. The judge's prompt holds the rubric, product facts, numbered turns and the gate's record; the agent's prompt never holds the rubric; nine kinds of bad reply are rejected; caps follow the gate record and the buyer's decision and never raise a score; errored and leaked runs can't be scored.
+
+**Explain it in one line:** "A judge model scores each conversation against written anchors and must cite real turns, and wherever the harness already knows the answer, such as which facts were earned, code overrules the judge."
+
+## Stage 19: Suite, re-score dry run and the HTML report (2026-12-01)
+
+**What:** `src/harness/suite.py`, `src/harness/report.py`, three commands in `cli.py` (`suite`, `score`, `report`), `tests/test_suite_report.py`, `reports/`.
+
+```
+uv run harness suite --fake --runs 2                 offline sample: scripted runs, canned scores
+uv run harness suite --offline-judges --runs 5       real conversations, real scoring, report
+uv run harness score --scorer-version v2 --dry-run --compare-to v1     re-score preview
+uv run harness report                                rebuild the report for the newest suite
+```
+
+**Why:**
+- **Paired and sequential.** Every agent meets every buyer the same number of times, one conversation after another (free-tier rule).
+- **Excluded runs are kept and replaced.** An errored or leaked run is saved as evidence, doesn't count, and the suite runs a replacement, up to two extra per pair. A pair that still falls short is reported, not hidden.
+- **A suite can continue.** It counts the valid runs already saved under its id and runs only what's missing. A daily quota stops it cleanly with the command to resume.
+- **Re-scoring never overwrites.** `--dry-run` scores with the new version, prints old -> new per run and skill and how many changed, and writes nothing. Without it, rows are added under the new version; the store already refuses updates.
+- **The report is two steps:** `build_report()` works out the numbers from the store, `render_html()` draws them. Tests check the numbers without parsing HTML.
+- **What the page shows:** a verdict per agent against the PRD's ready bar; mean, lowest-highest and share at 2+ per skill; a side-by-side that says "no clear difference" when ranges overlap; every failure as run and turn with the line that was said; cost and time; every conversation, openable, with earned facts and cited turns marked.
+- **The page is honest about itself:** made-up data, an unvalidated scorer, a judge from the same model family, and which referee the conversations used.
+- **Everything a model said is HTML-escaped,** so a transcript can't inject markup into the report.
+- One self-contained file: inline CSS in nSpire's palette and type (`docs/brand-guidelines.md`), no scripts.
+
+**Known limits:**
+- With `--offline-judges` the reveal gate is the keyword rule, which is gameable. The page says so.
+- Cost per conversation covers agent, buyer and in-conversation judge calls; scoring cost is shown separately and in the total.
+- "Ahead" means one agent's worst run beats the other's best. It's a plain range check, not a statistical test.
+
+**How verified:** see the numbers below.
+
+**Explain it in one line:** "One command runs every agent against every buyer several times, scores each conversation, and writes a single HTML page that gives a verdict per agent and points every failure at an exact run and turn."

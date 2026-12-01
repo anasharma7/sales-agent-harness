@@ -2,7 +2,7 @@
 
 Tests AI sales agents against simulated buyers and reports how ready each agent is, skill by skill, the way a sales manager would evaluate a new rep.
 
-> **Status (Dec 1, 2026):** the conversation runner, buyers, agents, reveal gate, leak check and store work and are tested offline. `harness run` now calls Gemini for real conversations; that path is tested offline with mocked models, and **one live conversation has completed with `--offline-judges`; a run with the judge model has not been seen to finish** (the default judge was overloaded on Dec 1). Scoring and the report are next. See [What's built](#whats-built). All names and data are made up.
+> **Status (Dec 1, 2026):** the whole loop works end to end: run a suite of conversations, score them, and get an HTML readiness report (`uv run harness suite`). Conversations and scoring run on Gemini's free tier. **The scorer is not yet validated against human labels**, and suites so far use the offline keyword gate because the default judge model allows only 20 requests a day. See [What's built](#whats-built). All names and data are made up.
 
 ## Quick start
 
@@ -12,6 +12,8 @@ Needs Python 3.12+ and [uv](https://docs.astral.sh/uv/). The fake demo and the t
 uv sync                      # install into .venv
 uv run harness run --fake    # play one scripted conversation end to end (offline)
 uv run harness run           # one REAL conversation on Gemini (needs GEMINI_API_KEY in .env)
+uv run harness suite --fake --runs 2              # offline sample: full suite, canned scores, HTML report
+uv run harness suite --offline-judges --runs 5    # REAL suite: 2 agents x 3 buyers x 5, scored, HTML report
 uv run pytest                # run the test suite (offline, deterministic)
 uv run pytest -m live        # opt-in: one real Gemini call per model (needs GEMINI_API_KEY in .env)
 ```
@@ -25,6 +27,9 @@ uv run harness run --fake --leaky            # buyer blurts a fact nobody asked 
 uv run harness run --persona marcus_lee_vp_finops --agent pitch_first   # a real run, other buyer and agent
 uv run harness run --offline-judges          # real agent and buyer, no judge model (see below)
 uv run harness show <run_id>                 # print a saved run
+uv run harness report                        # rebuild the HTML report for the newest suite (reports/<suite>.html)
+uv run harness score --scorer-version v2 --dry-run --compare-to v1   # re-score preview: old vs. new, saves nothing
+uv run harness suite --suite-id NAME --runs 5   # reuse a name to continue a suite that was interrupted
 uv run harness purge --dry-run               # count runs older than 30 days (drop --dry-run to delete)
 ```
 
@@ -147,15 +152,15 @@ CHANGES.md             decision log: what, why, how verified, per stage
 
 | PRD requirement | Status |
 |---|---|
-| 1. Buyers keep secrets and identity | **Done (offline):** personas, a single identity source, the **reveal gate** (facts reach the buyer only once earned) and the **leak check** are tested. Real runs use the LLM gate and judge; **not yet seen finishing against the live API** |
+| 1. Buyers keep secrets and identity | **Done:** personas with one identity source, the reveal gate, the leak check, a `behavior` line per fact so a buyer acts consistently before a fact unlocks, and a rule that blocks a booked meeting until the required facts are earned. The LLM gate and leak judge are tested with mocks; **not yet seen finishing live** (daily quota) |
 | 2. Pluggable agent, two versions | **Partly:** `Agent` interface + `pitch_first` / `discovery_first`. `HttpAgent`: later |
 | 3. Code owns the conversation, never hangs | **Done:** normal end, turn limit, model error, timeout and garbage-output tests |
-| 4. Per-skill scores + outcome | Outcome from the buyer's decision: done. Scorer: Wednesday |
-| 5. Report | Not started |
-| 6. Re-scoring with a dry run | **Storage ready:** scores are append-only with a `scorer_version`, so a new version sits next to the old one. The `rescore` command and dry-run diff come with the scorer |
+| 4. Per-skill scores + outcome | **Built, not validated:** `scorer.py` scores Discovery, Objection handling, Next step and Accuracy 0–3 with cited turns; bad replies are rejected; code caps scores the record contradicts. Outcome comes from the buyer's decision. **Human-label check: planned Dec 3. Gaming agent: not built** |
+| 5. Report | **Done:** `harness suite` / `harness report` write one HTML page: verdict per agent, mean and range per skill, side-by-side, every failure as run and turn, cost and time, every conversation |
+| 6. Re-scoring with a dry run | **Done:** `harness score --scorer-version v2 --dry-run --compare-to v1` prints old vs. new and saves nothing; without `--dry-run` it adds the new version beside the old one |
 | 7. Cost and time | **Per conversation done (offline-tested):** real input/output/thinking tokens and latency from Gemini; dated paid-price table; the judge's calls, tokens and rate-limit waits are recorded on each run and included in its cost. One live number so far: 8 turns, 7.4 s, $0.0017 at paid prices, without judge calls. Per-suite totals come with the suite runner |
 | 8. Leaks fail the test; safe logging | **Leak detection done:** phrase layer + optional judge; a planted leaky buyer is flagged at the exact turn and the run ends `ended_leak` (exit 1). Transcripts live only in the store, with 30-day retention and `harness purge`. Structured logging: not started. `error_detail` and the leak record never hold transcript text |
-| 9. Deterministic tests | **Done so far:** 194 tests, offline, no API key (the suite hides any real key from offline tests). Scoring and re-scoring tests come with that code |
+| 9. Deterministic tests | **Done:** 277 tests, offline, no API key (the suite hides any real key from offline tests) |
 
 `harness run` uses the Gemini client. **Next step: a live run with the judge model** from a terminal with no time limit, then the fixes the first live run pointed to (see `CHANGES.md`, stage 14).
 

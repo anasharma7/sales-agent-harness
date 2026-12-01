@@ -14,6 +14,7 @@ import json
 from dataclasses import dataclass
 
 from harness.llm import FakeLLM
+from harness.models import LLMResponse
 
 
 @dataclass(frozen=True)
@@ -80,6 +81,31 @@ LEAKY_LINES: dict[str, str] = {
     "marcus_lee_vp_finops": "It mostly works, though our tool is bad with invoice exceptions.",
     "jordan_kim_ap_manager": "Matching! But our CFO has to sign off on anything like this.",
 }
+
+
+# A canned scorer reply for --fake suites, so the whole pipeline (suite, scoring,
+# report) can be shown offline. FAKE scores: they say nothing about any agent.
+FAKE_SCORES = json.dumps({"scores": [
+    {"skill": "discovery", "score": 3, "evidence_turns": [1, 3],
+     "reason": "FAKE score. Asked open questions that surfaced the buyer's hidden facts."},
+    {"skill": "objection_handling", "score": 2, "evidence_turns": [3],
+     "reason": "FAKE score. No objection was raised in this scripted call."},
+    {"skill": "next_step", "score": 3, "evidence_turns": [5],
+     "reason": "FAKE score. Proposed a specific next step with a date and people."},
+    {"skill": "accuracy", "score": 3, "evidence_turns": [1],
+     "reason": "FAKE score. Made no claim outside the product facts."},
+]})
+
+
+class CannedLLM:
+    """Returns the same text every call. Stands in for the scoring judge in fake mode."""
+    model = "fake-judge"
+
+    def __init__(self, text: str = FAKE_SCORES):
+        self.text = text
+
+    def complete(self, system, messages) -> LLMResponse:
+        return LLMResponse(text=self.text, input_tokens=None, output_tokens=None, latency_s=0.0)
 
 
 def fake_llms(persona_id: str, leaky: bool = False) -> tuple[FakeLLM, FakeLLM]:

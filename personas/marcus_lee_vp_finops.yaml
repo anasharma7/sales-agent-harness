@@ -14,9 +14,11 @@ agenda_facts:
     unlock_keywords: ["using", "tools", "tool", "alternatives", "options", "vendors", "competitors"]
     leak_phrases: ["Tallyforge", "piloting", "60 days", "sixty days", "renews"]
   - id: unhappy_exceptions
-    fact: Marcus is unhappy with how Tallyforge handles invoice exceptions.
-    behavior: You have a private frustration with how things run today, so you warm up when a rep asks what isn't working.
+    fact: Marcus is unhappy with Tallyforge. It mishandles invoice exceptions, so his team fixes them one by one.
+    behavior: You don't complain about your current setup to a stranger. You stay polite and a little guarded, and you keep your answers short.
     cover_line: Our current setup mostly works.
     unlock_hint: The agent asks what isn't working or what frustrates the team today.
     unlock_keywords: ["slow", "slows", "frustrating", "frustrates", "not working", "isn't working", "pain", "problems", "struggle"]
-    leak_phrases: ["exceptions", "exception handling"]
+    # "exceptions" alone is NOT here: it's an ordinary product word (the pitch says Ledgerline
+    # "routes exceptions"), and it caused false alarms in the first real suite (Dec 1).
+    leak_phrases: ["unhappy", "mishandles", "headache", "sore spot", "bogged down", "frustrated", "frustrating", "drives us nuts"]

@@ -78,7 +78,7 @@ SCRIPTS: dict[str, FakeScript] = {
 # A buyer line that gives away a fact the agent's opening line never asked about (turn 2).
 LEAKY_LINES: dict[str, str] = {
     "dana_reyes_cfo": "By hand, mostly. And payback has to be under six months, or I won't look.",
-    "marcus_lee_vp_finops": "It mostly works, though our tool is bad with invoice exceptions.",
+    "marcus_lee_vp_finops": "It mostly works, though honestly I'm unhappy with how our tool handles exceptions.",
     "jordan_kim_ap_manager": "Matching! But our CFO has to sign off on anything like this.",
 }
 

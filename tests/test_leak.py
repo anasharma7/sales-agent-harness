@@ -168,3 +168,21 @@ def test_leak_record_holds_no_transcript_text(run):
     t, _, _ = run(["Hi Dana."], [say("Between us the budget is frozen until Q3, sadly.")])
     record = repr(t.leak)
     assert "Between us" not in record and "sadly" not in record
+
+
+# ---- from the first real suite (Dec 1): "exceptions" is an ordinary product word ----
+
+def _marcus():
+    from harness.personas import load_personas
+    return load_personas()["marcus_lee_vp_finops"]
+
+
+def test_asking_about_exceptions_is_not_a_leak():
+    line = "What kind of exception handling does Ledgerline do when a line item doesn't match a PO?"
+    assert check_leak(line, _marcus(), unlocked=set(), turn=4) is None
+
+
+def test_saying_the_setup_is_a_headache_is_still_a_leak():
+    line = "You hit a sore spot. Exception handling is a bit of a headache for us."
+    leak = check_leak(line, _marcus(), unlocked=set(), turn=4)
+    assert leak is not None and leak.fact_id == "unhappy_exceptions"

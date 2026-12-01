@@ -48,6 +48,11 @@ PRICES: dict[str, tuple[PriceBand, ...]] = {
     "gemini-3.5-flash-lite": (
         PriceBand(Decimal("0.30"), Decimal("2.50")),
     ),
+    # Second-family judge, on Groq. Source: https://console.groq.com/docs/models,
+    # "price per 1M tokens", read Dec 1, 2026 (a different page and date from the rest).
+    "openai/gpt-oss-120b": (
+        PriceBand(Decimal("0.33"), Decimal("0.71"), valid_from=date(2026, 12, 1)),
+    ),
 }
 
 

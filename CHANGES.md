@@ -722,3 +722,34 @@ HARNESS_JUDGE_MODEL=gemini-3.8-flash harness score --suite-id real-dec01d --scor
 
 **One-line explanation:** re-running the suite after a fix found the next fault each time; the harness's own leak check and "short" report are what caught them.
 
+## Stage 20 (Dec 1): a second model family for the judge (Groq)
+
+**Why:** every score so far came from `gemini-3.5-flash-lite`, the same model that plays the agents and buyers, and the stronger Gemini judges allow 20 requests a day. Neharika's Nov 30 decision allows an optional free open model.
+
+**What:**
+- `GroqLLM` in `llm.py`: Groq's OpenAI-style chat endpoint. It subclasses `GeminiLLM` and overrides only the URL, headers, request body and reply parser; retries, timeouts, the one-call-at-a-time lock and the daily-limit check are inherited.
+- `client_for(model)` picks the client by model id. The judge is still one setting: `HARNESS_JUDGE_MODEL=openai/gpt-oss-120b`. Key: `GROQ_API_KEY` in `.env`.
+- `pricing.py`: `openai/gpt-oss-120b` at $0.33 in / $0.71 out per 1M tokens (console.groq.com/docs/models, read Dec 1, 2026).
+- The report's note now says whether the judge is from the same family as the agents or a different one, from the recorded judge model.
+
+**Model choice, and what changed from the plan:** the plan was Llama 3.3 70B. Groq's deprecations page says it was shut down on Aug 16, 2026, so the judge is `openai/gpt-oss-120b`: open weights, made by OpenAI, the strongest production model on Groq's list that isn't Google's.
+
+**Rejected:** a separate copy of the retry loop for Groq (two loops to keep in step); OpenRouter (one more hop, and free limits there were not checked).
+
+**Assumptions, not verified:**
+- Free-plan limits. The docs table read on Dec 1 shows 30 requests/min, 1,000 requests/day, 8,000 tokens/min, 200,000 tokens/day for this model, but the page did not say clearly which plan that table is for.
+- `thought_tokens` is recorded as 0: Groq reports one output count (`completion_tokens`) and prices output on it.
+- **No real Groq call has been made.** There is no `GROQ_API_KEY` yet. Everything below is offline.
+
+```
+uv run pytest -q                                           -> 299 passed, 2 deselected
+```
+
+**To use it (after adding GROQ_API_KEY to .env):**
+```
+HARNESS_JUDGE_MODEL=openai/gpt-oss-120b uv run harness score --suite-id real-dec01b --scorer-version v2
+uv run harness report --suite-id real-dec01b --scorer-version v2
+```
+
+**One-line explanation:** the judge is a setting, so a second provider is one small class plus a price; the scorer, rubric and citation checks did not change.
+

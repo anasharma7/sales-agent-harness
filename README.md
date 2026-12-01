@@ -83,6 +83,7 @@ All model calls go to the **Gemini API free tier** (Google AI Studio key in `.en
 |---|---|
 | Agents and buyers | `gemini-3.5-flash-lite` |
 | Judge: scorer, reveal gate, leak check | `gemini-3.8-flash` by default; a setting: `HARNESS_JUDGE_MODEL` (env or `.env`). `gemini-3.6-flash` is the agreed fallback |
+| Judge from a second family (optional) | `HARNESS_JUDGE_MODEL=openai/gpt-oss-120b` on Groq's free plan; needs `GROQ_API_KEY` in `.env`. Built Dec 1, not yet run against the real API |
 
 **One judge per suite.** Read the judge setting once when a suite starts. Every run records its judge model, and every score records the model that produced it. The store refuses a run whose judge differs from earlier runs in the same suite, and a score whose judge differs from other scores in the same suite and `scorer_version`. To switch judges, start a new suite or a new `scorer_version`, never a mix.
 

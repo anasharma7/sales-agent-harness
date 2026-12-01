@@ -429,10 +429,13 @@ def render_html(d: ReportData) -> str:
         notes.append('<div class="note fake">Sample built from scripted FAKE conversations and '
                      'canned scores. It shows what the report looks like. It says nothing about '
                      'any agent.</div>')
+    same_family = not d.scoring_judges or any(j.startswith("gemini") for j in d.scoring_judges)
+    family = ("the judge is from the same model family as the agents." if same_family
+              else "the judge is from a different model family than the agents and buyers.")
     notes.append(
         '<div class="note"><b>Read this first.</b> Every buyer, company and number here is '
         'made up. The scores come from an AI judge that has <b>not yet been checked against '
-        'human labels</b>, and the judge is from the same model family as the agents. '
+        f'human labels</b>, and {family} '
         f'Conversations were refereed by: {escape(d.conversation_judge)}. Treat this as a '
         'first reading, not a verdict on real sales performance.</div>')
     comparison = "".join(f"<tr><td><b>{escape(label)}</b></td><td>{escape(text)}</td></tr>"
@@ -476,7 +479,7 @@ happened on. Select a run to open the full conversation.</p>
 
 <h2>Cost and time</h2>
 <p class="sub">Measured, not estimated. Tokens are what the provider reported for each call;
-dollars are what those tokens would cost at Gemini's paid prices (price table read
+dollars are what those tokens would cost at each provider's paid prices (price tables read
 {PRICES_RETRIEVED}). These runs used the free tier, so nothing was billed.</p>
 <div class="wrap"><table><thead><tr><th>Agent</th><th>Valid conversations</th>
 <th>Time per conversation</th><th>Cost per conversation</th></tr></thead>

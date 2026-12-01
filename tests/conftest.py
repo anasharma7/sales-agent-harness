@@ -26,6 +26,7 @@ def no_real_key(request, tmp_path, monkeypatch):
     import harness.env
     missing = tmp_path / "no.env"
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.delenv("HARNESS_JUDGE_MODEL", raising=False)
     monkeypatch.setattr(harness.env, "ENV_PATH", missing)
     monkeypatch.setattr(harness.env.load_dotenv, "__defaults__", (missing,))

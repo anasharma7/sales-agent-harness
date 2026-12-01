@@ -16,7 +16,7 @@ from harness.buyer import Buyer
 from harness.fake_scripts import SCRIPTS, CannedLLM, fake_llms
 from harness.gate import KeywordGate, LLMRevealGate
 from harness.leak import LLMLeakJudge
-from harness.llm import (AGENT_BUYER_MODEL, GEMINI_RUNNER_TIMEOUT_S, GeminiLLM, LLMClient,
+from harness.llm import (AGENT_BUYER_MODEL, GEMINI_RUNNER_TIMEOUT_S, GeminiLLM, LLMClient, client_for,
                          MeteredLLM, MissingKeyError)
 from harness.models import Phase, Progress, RunStatus, Speaker, Step, Transcript
 from harness.personas import Persona, load_personas, load_scenario
@@ -225,7 +225,7 @@ def real_llms(offline_judges: bool) -> tuple[LLMClient, LLMClient, MeteredLLM | 
     """
     agent_llm = GeminiLLM.from_env(AGENT_BUYER_MODEL)
     buyer_llm = GeminiLLM.from_env(AGENT_BUYER_MODEL)
-    judge_llm = None if offline_judges else MeteredLLM(GeminiLLM.from_env(judge_model()))
+    judge_llm = None if offline_judges else MeteredLLM(client_for(judge_model()))
     return agent_llm, buyer_llm, judge_llm
 
 
@@ -298,7 +298,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 def real_scorer_llm() -> LLMClient:
     """The judge client that scores conversations. One small function so tests can swap it."""
-    return GeminiLLM.from_env(judge_model())
+    return client_for(judge_model())
 
 
 def _newest_suite(store: Store) -> str | None:

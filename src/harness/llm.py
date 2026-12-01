@@ -314,7 +314,14 @@ class GeminiLLM:
         return cls(model, key, **kwargs)
 
     def __repr__(self) -> str:   # keeps the key out of tracebacks and debug prints
-        return f"GeminiLLM(model={self.model!r})"
+        return f"{type(self).__name__}(model={self.model!r})"
+
+    # The two things that differ per provider, besides the body and the parser.
+    url = GEMINI_URL
+
+    def headers(self) -> dict[str, str]:
+        return {"Content-Type": "application/json", "x-goog-api-key": self._api_key,
+                "Api-Revision": GEMINI_API_REVISION}
 
     def request_body(self, system: str, messages: Sequence[Message]) -> dict:
         if not messages:
@@ -326,15 +333,14 @@ class GeminiLLM:
 
     def complete(self, system: str, messages: Sequence[Message]) -> LLMResponse:
         body = json.dumps(self.request_body(system, messages)).encode()
-        headers = {"Content-Type": "application/json", "x-goog-api-key": self._api_key,
-                   "Api-Revision": GEMINI_API_REVISION}
+        headers = self.headers()
         with _GEMINI_LOCK:
             started = self._clock()
             waited = 0.0
             for attempt in range(1, self.max_attempts + 1):
                 try:
                     status, resp_headers, resp_body = self._transport(
-                        GEMINI_URL, headers, body, self.timeout_s)
+                        self.url, headers, body, self.timeout_s)
                 except (urllib.error.URLError, socket.timeout, TimeoutError,
                         ConnectionError) as e:
                     # Stuck or broken request: fail fast. Not a quota problem, so no backoff.
@@ -391,4 +397,75 @@ class GeminiLLM:
                            thought_tokens=count("total_thought_tokens"),
                            latency_s=latency_s, model=data.get("model") or self.model,
                            wait_s=waited)
+
+
+# ---------------------------------------------------------------------------
+# Groq: a second, non-Google model family for the judge (added Dec 1).
+# ---------------------------------------------------------------------------
+
+GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+# Groq's strongest open model on the free plan, per its docs on Dec 1, 2026. (Llama 3.3 70B,
+# the first choice, was shut down there on Aug 16, 2026.) Made by OpenAI, open weights.
+GROQ_JUDGE_MODEL = "openai/gpt-oss-120b"
+GROQ_MODELS = frozenset({GROQ_JUDGE_MODEL})
+
+
+class GroqLLM(GeminiLLM):
+    """LLMClient for Groq's OpenAI-style chat endpoint.
+
+    Python idiom: this SUBCLASSES GeminiLLM (like `extends` in Java) and overrides
+    only what differs: the URL, the headers, the request body and the reply
+    parser. The retry loop, the timeouts, the one-call-at-a-time lock and the
+    daily-limit check are inherited unchanged. Groq also answers 429 with a
+    `retry-after` header in seconds, and names daily limits "per day", so the
+    inherited checks apply as they are.
+    """
+
+    url = GROQ_URL
+
+    @classmethod
+    def from_env(cls, model: str, env_path=None, **kwargs) -> "GroqLLM":
+        """Key from GROQ_API_KEY (the real environment, else the repo's .env)."""
+        from harness.env import ENV_PATH, load_dotenv
+        load_dotenv(env_path or ENV_PATH)
+        key = os.environ.get("GROQ_API_KEY", "").strip()
+        if not key:
+            raise MissingKeyError("GROQ_API_KEY is not set: add it to .env (git-ignored)")
+        return cls(model, key, **kwargs)
+
+    def headers(self) -> dict[str, str]:
+        return {"Content-Type": "application/json", "Authorization": f"Bearer {self._api_key}"}
+
+    def request_body(self, system: str, messages: Sequence[Message]) -> dict:
+        if not messages:
+            raise ValueError("Groq needs at least one message")
+        return {"model": self.model,
+                "messages": [{"role": "system", "content": system},
+                             *({"role": m.role, "content": m.content} for m in messages)]}
+
+    def _parse(self, body: bytes, latency_s: float, waited: float) -> LLMResponse:
+        try:
+            data = json.loads(body)
+            text = data["choices"][0]["message"]["content"]
+        except (ValueError, KeyError, IndexError, TypeError):
+            raise BadOutputError("Groq reply is not the expected JSON") from None
+        if not isinstance(text, str) or not text.strip():
+            raise BadOutputError("Groq returned no text")
+        usage = data.get("usage") or {}
+
+        def count(key: str) -> int | None:   # never estimate: missing stays None
+            value = usage.get(key)
+            return value if isinstance(value, int) else None
+
+        # Groq reports one output count (completion_tokens) and bills on it. There is
+        # no separate thinking count to add, so thought_tokens is 0, not unknown.
+        return LLMResponse(text=text, input_tokens=count("prompt_tokens"),
+                           output_tokens=count("completion_tokens"), thought_tokens=0,
+                           latency_s=latency_s, model=data.get("model") or self.model,
+                           wait_s=waited)
+
+
+def client_for(model: str) -> LLMClient:
+    """The real client for a model id: Groq for Groq's models, Gemini for the rest."""
+    return (GroqLLM if model in GROQ_MODELS else GeminiLLM).from_env(model)
 

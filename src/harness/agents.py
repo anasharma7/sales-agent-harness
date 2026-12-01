@@ -20,7 +20,11 @@ KICKOFF = "(The call has connected. Open the conversation.)"
 
 _SHARED = """You are a sales rep for {product}. {product_pitch}
 You're on a scheduled call with {buyer_name}, {buyer_role} at {buyer_company}.
-Reply with only the words you say out loud. Keep each reply under 80 words."""
+Reply with only the words you say out loud. Keep each reply under 80 words.
+These are the only facts you have about {product}:
+{product_facts}
+Never state a number, price, timeline, customer or guarantee that isn't in that list.
+If you're asked for one you don't have, say you'll confirm it in writing."""
 
 PROMPTS = {
     "pitch_first": _SHARED + """
@@ -70,6 +74,7 @@ def make_agent(kind: str, scenario: Scenario, llm: LLMClient, *,
     prompt = PROMPTS[kind].format(
         product=scenario.product,
         product_pitch=scenario.product_pitch,
+        product_facts="\n".join(f"- {f}" for f in scenario.product_facts),
         buyer_company=scenario.buyer_company,
         buyer_name=buyer_name,
         buyer_role=buyer_role,

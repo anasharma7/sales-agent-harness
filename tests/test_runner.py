@@ -31,7 +31,8 @@ def setup(dana, scenario):
 # 1. Normal end ---------------------------------------------------------------
 def test_buyer_decision_ends_the_run(setup, dana):
     agent, buyer = setup(
-        ["Hi Dana, thanks for the time.", "Could we meet Tuesday at 10 with your controller?"],
+        ["Hi Dana, thanks for the time.",
+         "Where does the budget stand, and could we meet Tuesday at 10 with your controller?"],
         [say("Go on."), say("Fine. Tuesday at 10.", "meeting_booked")],
     )
     t = run_conversation(agent, buyer)
@@ -147,3 +148,14 @@ def test_bad_settings_are_rejected_up_front(setup):
     agent, buyer = setup([], [])
     with pytest.raises(ValueError):
         run_conversation(agent, buyer, max_turns=0)
+
+
+def test_an_error_marked_no_retry_is_not_retried(setup):
+    class DailyQuota(RuntimeError):
+        no_retry = True
+
+    agent, buyer = setup([DailyQuota("daily limit"), "never used"], [])
+    t = run_conversation(agent, buyer)
+
+    assert t.status is RunStatus.ENDED_ERROR and t.error_turn == 1
+    assert agent.llm.remaining == 1          # the second scripted step was never asked for

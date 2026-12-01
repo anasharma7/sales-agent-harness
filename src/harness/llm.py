@@ -225,6 +225,17 @@ class GeminiError(RuntimeError):
         self.attempts = attempts
 
 
+class QuotaExhaustedError(GeminiError):
+    """The model's DAILY free-tier limit is used up. Waiting a few seconds can't fix
+    that, so the client doesn't back off and the runner doesn't retry (no_retry)."""
+    no_retry = True
+
+
+def _is_daily_limit(status: int, problem: str) -> bool:
+    text = problem.lower()
+    return status == 429 and ("per day" in text or "daily" in text)
+
+
 class MissingKeyError(GeminiError):
     pass
 
@@ -334,6 +345,11 @@ class GeminiLLM:
                 if status == 200:
                     return self._parse(resp_body, self._clock() - started, waited)
                 problem = f"HTTP {status} {_error_text(resp_body)}"
+                if _is_daily_limit(status, problem):
+                    raise QuotaExhaustedError(
+                        f"{self.model}: daily free-tier limit reached; try again tomorrow "
+                        f"or set HARNESS_JUDGE_MODEL to another model ({problem})",
+                        status, attempt)
                 if status not in RETRYABLE_STATUS:
                     raise GeminiError(f"{self.model}: {problem}", status, attempt)
 

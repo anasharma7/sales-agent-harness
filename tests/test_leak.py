@@ -141,7 +141,7 @@ def test_leak_on_the_deciding_line_still_counts(run):
 
 def test_clean_run_is_not_flagged(run):
     t, _, _ = run(["Hi Dana.", "Can we meet Tuesday?"],
-                  [say("Budget's under review."), say("Fine. Tuesday.", "meeting_booked")])
+                  [say("Budget's under review."), say("Send details first.", "follow_up")])
     assert t.status is RunStatus.COMPLETED and t.leak is None
 
 

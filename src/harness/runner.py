@@ -83,6 +83,8 @@ def call_with_retry(fn: Callable[[], T], *, timeout_s: float, retries: int) -> t
             failure = CallFailed(ErrorKind.BAD_OUTPUT, f"BadOutputError: {e}")
         except Exception as e:
             failure = CallFailed(ErrorKind.EXCEPTION, f"{type(e).__name__}: {e}"[:200])
+            if getattr(e, "no_retry", False):   # e.g. a daily quota: a retry can't help
+                break
     raise failure
 
 

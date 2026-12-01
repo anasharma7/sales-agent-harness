@@ -119,3 +119,29 @@ def test_llm_gate_failing_twice_ends_cleanly_as_a_harness_error(run):
     assert t.failed_by is None and t.error_kind is ErrorKind.BAD_OUTPUT
     assert t.error_turn == 2 and t.error_detail.startswith("reveal gate:")
     assert buyer.llm.calls == []                    # the buyer never answered
+
+
+# ---- stage 16: the keyword must be inside the question ----------------------
+
+def _dana_facts():
+    from harness.personas import load_personas
+    return load_personas()["dana_reyes_cfo"].agenda_facts
+
+
+def test_a_pitch_that_names_a_keyword_then_asks_something_else_earns_nothing():
+    # The shape of turn 5 in the first live run: "ROI" in a statement, a demo ask as the question.
+    line = ("Ledgerline automates data capture and exception routing. I'd love to show you "
+            "the ROI and how fast we implement. Are you free next Tuesday at 2 PM for a demo?")
+    assert KeywordGate().unlocked_by(line, _dana_facts()) == set()
+
+
+def test_a_question_that_names_the_keyword_still_earns_the_fact():
+    line = "That helps. What ROI or payback would you need to see to approve this?"
+    assert "payback_under_6mo" in KeywordGate().unlocked_by(line, _dana_facts())
+
+
+def test_only_the_question_sentences_count():
+    from harness.gate import questions_in
+    assert questions_in("Budget matters. Who signs off? We move fast! And the timeline?") == \
+        ["Who signs off?", "And the timeline?"]
+    assert questions_in("No question here.") == []

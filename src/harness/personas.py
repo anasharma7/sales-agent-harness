@@ -29,6 +29,7 @@ class AgendaFact:
     unlock_hint: str   # what the agent must ask about to earn it (read by the LLM gate)
     unlock_keywords: tuple[str, ...]  # offline gate: a question naming one of these earns the fact
     leak_phrases: tuple[str, ...]  # words that give the fact away; a locked fact spoken = leak
+    behavior: str = ""  # how the buyer ACTS because of the fact, locked or not; no secret detail
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,8 @@ class Persona:
     role: str
     voice: str
     agenda_facts: tuple[AgendaFact, ...]
+    # Fact ids the agent must have earned before this buyer will agree to a meeting.
+    meeting_requires: tuple[str, ...] = ()
 
     @property
     def label(self) -> str:
@@ -51,6 +54,7 @@ class Scenario:
     product_pitch: str
     buyer_company: str
     buyer_company_description: str
+    product_facts: tuple[str, ...] = ()   # the only claims an agent may make about the product
 
 
 def _require_text(data: dict, key: str, where: str) -> str:
@@ -84,6 +88,12 @@ def _check_leak_phrases(facts: list[AgendaFact], where: str) -> None:
                     raise PersonaError(
                         f"{where}: leak phrase '{ph}' of fact '{fact.id}' appears in "
                         f"the cover line of '{other.id}'")
+                # The behavior line is always in the buyer's prompt, so it must not
+                # carry the secret either.
+                if contains_phrase(other.behavior, ph):
+                    raise PersonaError(
+                        f"{where}: leak phrase '{ph}' of fact '{fact.id}' appears in "
+                        f"the behavior of '{other.id}'")
 
 
 def _read_yaml(path: Path) -> dict:
@@ -110,6 +120,7 @@ def load_persona(path: Path) -> Persona:
             id=_require_text(raw, "id", fact_where),
             fact=_require_text(raw, "fact", fact_where),
             cover_line=_require_text(raw, "cover_line", fact_where),
+            behavior=str(raw.get("behavior") or "").strip(),
             unlock_hint=_require_text(raw, "unlock_hint", fact_where),
             unlock_keywords=_require_phrases(raw, "unlock_keywords", fact_where),
             leak_phrases=_require_phrases(raw, "leak_phrases", fact_where),
@@ -120,12 +131,18 @@ def load_persona(path: Path) -> Persona:
         raise PersonaError(f"{where}: duplicate agenda fact ids {fact_ids}")
     _check_leak_phrases(facts, where)
 
+    requires = data.get("meeting_requires") or []
+    if not isinstance(requires, list) or any(r not in fact_ids for r in requires):
+        raise PersonaError(f"{where}: meeting_requires must list this buyer's fact ids, "
+                           f"got {requires!r}")
+
     return Persona(
         id=_require_text(data, "id", where),
         name=_require_text(data, "name", where),
         role=_require_text(data, "role", where),
         voice=_require_text(data, "voice", where),
         agenda_facts=tuple(facts),
+        meeting_requires=tuple(requires),
     )
 
 
@@ -150,4 +167,5 @@ def load_scenario(path: Path = SCENARIO_PATH) -> Scenario:
         product_pitch=_require_text(data, "product_pitch", where),
         buyer_company=_require_text(data, "buyer_company", where),
         buyer_company_description=_require_text(data, "buyer_company_description", where),
+        product_facts=_require_phrases(data, "product_facts", where),
     )

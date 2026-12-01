@@ -8,12 +8,13 @@ The gate decides topic only: did the agent ask about this area? Question
 quality (open vs. yes/no) is the scorer's job, not the gate's.
 
 Two gates, same interface:
-- KeywordGate (default, offline): the line must be a question and name one
+- KeywordGate (default, offline): one of the line's QUESTIONS must name one
   of the fact's unlock_keywords. Deterministic; used in fake mode and tests.
 - LLMRevealGate (real runs): one model call reads the line against each
   locked fact's unlock_hint. It sees ids and hints only, never the secret.
 """
 
+import re
 from collections.abc import Sequence
 from typing import Protocol
 
@@ -29,18 +30,27 @@ class RevealGate(Protocol):
     def unlocked_by(self, agent_line: str, locked: Sequence[AgendaFact]) -> set[str]: ...
 
 
-class KeywordGate:
-    """Earned = the line asks a question (has '?') and names an unlock keyword.
+_SENTENCE = re.compile(r"[^.!?]+[.!?]*")
 
-    Easy to game (a list of topic questions unlocks everything), which is why
-    real runs use the LLM gate and the scorer judges question quality.
+
+def questions_in(line: str) -> list[str]:
+    """The sentences of a line that end with a question mark."""
+    return [s.strip() for s in _SENTENCE.findall(line) if s.strip().endswith("?")]
+
+
+class KeywordGate:
+    """Earned = a question in the line names one of the fact's unlock keywords.
+
+    The keyword has to be inside the question itself. A pitch that mentions
+    "ROI" and then asks for a demo slot earns nothing (seen in the first live
+    run, Dec 1). Still easy to game with a list of topic questions, which is
+    why the LLM gate exists and the scorer judges question quality.
     """
 
     def unlocked_by(self, agent_line: str, locked: Sequence[AgendaFact]) -> set[str]:
-        if "?" not in agent_line:
-            return set()
+        questions = questions_in(agent_line)
         return {f.id for f in locked
-                if any(contains_phrase(agent_line, kw) for kw in f.unlock_keywords)}
+                if any(contains_phrase(q, kw) for q in questions for kw in f.unlock_keywords)}
 
 
 class LLMRevealGate:

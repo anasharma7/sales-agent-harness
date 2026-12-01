@@ -274,3 +274,39 @@ def test_real_environment_wins_over_dotenv(tmp_path, clean_key_env):
 def test_missing_key_is_a_clear_error(tmp_path, clean_key_env):
     with pytest.raises(MissingKeyError, match="GEMINI_API_KEY is not set"):
         GeminiLLM.from_env("gemini-3.5-flash-lite", env_path=tmp_path / "none.env")
+
+
+# ---- daily quota: fail at once ----------------------------------------------
+
+def test_a_daily_limit_fails_at_once_without_backoff():
+    from harness.llm import QuotaExhaustedError
+    body = json.dumps({"error": {"code": "too_many_requests", "message":
+                       "Rate limit exceeded for model gemini-3.8-flash "
+                       "(limit: 20 requests per day on Free Tier)."}}).encode()
+    calls, sleeps = [], []
+
+    def transport(url, headers, payload, timeout_s):
+        calls.append(1)
+        return 429, {"Retry-After": "30"}, body
+
+    llm = GeminiLLM("gemini-3.8-flash", "k", transport=transport, sleep=sleeps.append)
+    with pytest.raises(QuotaExhaustedError) as e:
+        llm.complete("sys", [Message("user", "hi")])
+
+    assert len(calls) == 1 and sleeps == []          # one request, no waiting
+    assert "daily free-tier limit reached" in str(e.value)
+    assert e.value.no_retry is True
+
+
+def test_a_per_minute_limit_still_backs_off():
+    body = json.dumps({"error": {"code": "too_many_requests",
+                                 "message": "Rate limit exceeded (per minute)."}}).encode()
+    ok = json.dumps({"status": "completed", "model": "m", "steps": [
+        {"type": "model_output", "content": [{"type": "text", "text": "hi"}]}],
+        "usage": {"total_input_tokens": 1, "total_output_tokens": 1,
+                  "total_thought_tokens": 0}}).encode()
+    replies, sleeps = [(429, {}, body), (200, {}, ok)], []
+    llm = GeminiLLM("m", "k", transport=lambda *a: replies.pop(0), sleep=sleeps.append)
+
+    assert llm.complete("sys", [Message("user", "hi")]).text == "hi"
+    assert sleeps == [2.0]

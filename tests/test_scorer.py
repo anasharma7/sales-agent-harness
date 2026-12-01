@@ -50,6 +50,19 @@ def test_the_judge_gets_the_rubric_the_product_facts_and_numbered_turns(dana, sc
     assert "final decision: follow_up" in user
 
 
+def test_the_judge_is_told_what_the_product_does_so_repeating_the_pitch_is_not_invented(scenario):
+    # v2 marked agents down for "reads invoices, matches POs...": true, but the judge wasn't told.
+    system = Scorer(FakeLLM([]), scenario).system_prompt()
+    assert scenario.product_pitch in system
+    assert "the rep may say any of this" in system
+
+
+def test_the_judge_is_told_not_to_score_an_objection_the_rep_had_no_turn_to_answer(scenario):
+    system = Scorer(FakeLLM([]), scenario).system_prompt()
+    assert "Do not count an\n  objection in that final buyer line" in system
+    assert "if a skill was absent, cite the turn where it should have happened" in system
+
+
 def test_the_agent_prompt_never_contains_the_rubric(scenario):
     from harness.agents import AGENT_KINDS, make_agent
     for kind in AGENT_KINDS:

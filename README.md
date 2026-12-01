@@ -6,7 +6,7 @@ Tests AI sales agents against simulated buyers and reports how ready each agent 
 
 ## Sample reports
 
-- [`reports/real-dec01b.html`](reports/real-dec01b.html): a real suite on Gemini (2 agents x 3 buyers x 5 runs, 30 conversations, Dec 1). Scored by `gemini-3.5-flash-lite`, not yet validated against human labels.
+- [`reports/real-dec01b.html`](reports/real-dec01b.html): a real suite (2 agents x 3 buyers x 5 runs, 30 conversations on Gemini, Dec 1). Scored with scorer v3 by `openai/gpt-oss-120b` on Groq, a different model family from the agents. Not yet validated against human labels. The same suite under the earlier scorers: [`v1`](reports/real-dec01b-v1.html) (`gemini-3.5-flash-lite`) and [`v2`](reports/real-dec01b-v2.html).
 - [`reports/sample-fake.html`](reports/sample-fake.html): the same page built offline from scripted conversations and canned scores. Shows the layout only.
 
 Open either file in a browser.

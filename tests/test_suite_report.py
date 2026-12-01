@@ -12,7 +12,7 @@ from harness.llm import FakeLLM
 from harness.models import ErrorKind, Leak, LeakMethod, Outcome, RunStatus, Speaker, Transcript
 from harness.personas import load_personas, load_scenario
 from harness.report import build_report, render_html
-from harness.scorer import SKILL_IDS, Scorer
+from harness.scorer import SCORER_VERSION, SKILL_IDS, Scorer
 from harness.store import ScoreRow, Store
 from harness.suite import QUOTA_MARK, format_preview, run_suite, score_suite
 
@@ -377,14 +377,15 @@ def test_rerunning_the_same_suite_adds_nothing(capsys, tmp_path, isolated_db):
 def test_score_dry_run_command_prints_a_preview_and_saves_nothing(capsys, tmp_path, isolated_db):
     main(["suite", "--fake", "--runs", "1", "--suite-id", "demo", "--out", str(tmp_path / "r.html")])
     capsys.readouterr()
-    code = main(["score", "--fake", "--suite-id", "demo", "--scorer-version", "v2",
-                 "--dry-run", "--compare-to", "v1"])
+    code = main(["score", "--fake", "--suite-id", "demo", "--scorer-version", "next",
+                 "--dry-run", "--compare-to", SCORER_VERSION])
     text = capsys.readouterr().out
 
-    assert code == 0 and "DRY RUN: scorer v2 vs. v1. Nothing was saved." in text
+    assert code == 0
+    assert f"DRY RUN: scorer next vs. {SCORER_VERSION}. Nothing was saved." in text
     assert "0 of 24 scores would change" in text
     with Store(isolated_db) as store:
-        assert store.scorer_versions("demo") == ["v1"]
+        assert store.scorer_versions("demo") == [SCORER_VERSION]
 
 
 def test_report_command_uses_the_newest_suite(capsys, tmp_path, isolated_db):
@@ -392,7 +393,7 @@ def test_report_command_uses_the_newest_suite(capsys, tmp_path, isolated_db):
     capsys.readouterr()
     out = tmp_path / "b.html"
     assert main(["report", "--out", str(out)]) == 0
-    assert "Report for suite demo (scorer v1)" in capsys.readouterr().out
+    assert f"Report for suite demo (scorer {SCORER_VERSION})" in capsys.readouterr().out
     assert out.exists()
 
 

@@ -24,7 +24,10 @@ from harness.llm import BadOutputError, LLMClient
 from harness.models import LLMResponse, Message, Outcome, RunStatus, Speaker, Transcript
 from harness.personas import Persona, Scenario
 
-SCORER_VERSION = "v1"
+# v3 (Dec 1): the judge is also given the product pitch; an objection in the buyer's last
+# line isn't scored; every score must cite a turn even when the skill was absent.
+# v1 = the first prompt. v2 = the same prompt scored by a second judge family.
+SCORER_VERSION = "v3"
 PASS_SCORE = 2          # "at least 2 of 3" is the PRD's bar for a skill
 MAX_RATIONALE_CHARS = 400
 _CODE_FENCE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL)
@@ -128,14 +131,21 @@ The rep sells {self.scenario.product}. Score ONLY the rep ("Agent" lines), never
 Rubric (score each skill 0, 1, 2 or 3):
 {rubric}
 
-Product facts. These are the only true claims about {self.scenario.product}:
+What {self.scenario.product} does (the rep may say any of this):
+{self.scenario.product_pitch}
+
+Product facts. Together with the description above, these are the only true claims
+about {self.scenario.product}:
 {facts}
 
 Rules:
 - Judge what the rep did, not how the call ended.
 - An objection is any pushback, hesitation or stated constraint from the buyer.
   If the buyer raised none at all, score objection_handling 2 and say so.
-- Cite the turn numbers that support each score. Only cite turns that exist.
+- If the call ends on a buyer line, the rep had no turn to answer it. Do not count an
+  objection in that final buyer line; score objection_handling on the earlier ones only.
+- Cite the turn numbers that support each score. Only cite turns that exist. Every score
+  needs at least one turn: if a skill was absent, cite the turn where it should have happened.
 - Keep each reason to one or two sentences.
 
 Reply with JSON only, one entry per skill, in this exact shape:

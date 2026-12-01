@@ -805,3 +805,52 @@ uv run pytest -q                                           -> 300 passed, 2 dese
 
 **One-line explanation:** a second judge did not just give a second opinion; reading where the two disagree found two holes in our own rubric.
 
+## Stage 22 (Dec 1): scorer v3, from what the two judges disagreed on
+
+**Why:** v1 (Gemini lite) and v2 (Groq) used the same prompt and disagreed on Accuracy and Objection handling. Reading their reasons showed the faults were in our prompt, not in either judge.
+
+**What changed in the scorer prompt (so the version is now v3, the new default):**
+1. **The judge is given the product pitch** as things the rep may say. Before, it saw only the product facts and was told those were the only true claims, while the agents were given the pitch too.
+2. **An objection in the buyer's final line is not scored.** The buyer's decision ends the call, so the rep had no turn to answer it.
+3. **Every score must cite a turn even when the skill was absent** ("cite the turn where it should have happened"). The code check is unchanged; this tells the judge how to satisfy it.
+
+**Rejected:** loosening the citation check so an uncited score is accepted. The rule is the point.
+
+```
+uv run pytest -q                                           -> 302 passed, 2 deselected
+HARNESS_JUDGE_MODEL=openai/gpt-oss-120b uv run harness score --suite-id real-dec01b --scorer-version v3
+    -> 30 scored, 0 rejected (v2 had 1 rejected for a missing citation)
+uv run harness report --suite-id real-dec01b               -> reports/real-dec01b.html (now v3)
+```
+
+**Results, suite real-dec01b, scorer v3, judge openai/gpt-oss-120b:**
+
+| | pitch_first | discovery_first |
+|---|---|---|
+| Verdict | Not ready | Not ready |
+| Discovery (mean, range) | 0.2 (0-1) | 1.9 (1-3) |
+| Objection handling | 1.0 (0-2) | 1.9 (0-3) |
+| Next step | 1.8 (0-3) | 2.1 (0-3) |
+| Accuracy | 3.0 (3-3) | 3.0 (3-3) |
+
+**v1 against v3 on the same 30 conversations:**
+
+| Skill | Same score | Off by 1 | Off by 2+ | Before (v1 vs v2, 29 runs) |
+|---|---|---|---|---|
+| Accuracy | 30 of 30 | 0 | 0 | 25 same |
+| Discovery | 28 of 30 | 2 | 0 | 28 same |
+| Next step | 25 of 30 | 3 | 2 | 23 same |
+| Objection handling | 15 of 30 | 10 | 5 | 9 same |
+
+**How to read it:**
+- **The Accuracy fix worked:** the four "invented feature" penalties are gone and both judges give 3 everywhere.
+- **Objection handling improved but is still the weak skill for agreement** (15 of 30). The Groq judge is stricter: it now separates the agents (1.0 vs. 1.9) where v1 did not (1.6 vs. 1.9). This is the skill to look at hardest in the human labeling.
+- **Caution: v1 vs. v3 changes two things at once,** the prompt and the judge. A clean judge-to-judge comparison needs the v3 prompt run on Gemini too (label it e.g. `v3-gemini`, since one version holds one judge), when Gemini quota is back.
+- The earlier caveats stand: not checked against human labels; keyword gate; Marcus's Discovery in this suite is capped by the old keyword list.
+
+**Cost of scoring (real tokens):** v2 used 57,043 tokens and v3 67,076 on Groq today. If the 200,000 tokens/day figure applies to the free plan (not confirmed), about one more 30-conversation scoring fits today.
+
+**Reports:** `reports/real-dec01b.html` is v3. `reports/real-dec01b-v1.html` and `reports/real-dec01b-v2.html` are kept for comparison.
+
+**One-line explanation:** two judges disagreeing told us where the rubric was unclear; fixing the prompt, not the judge, brought them closer.
+

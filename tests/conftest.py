@@ -41,6 +41,11 @@ def dana():
     return load_personas()["dana_reyes_cfo"]
 
 
+@pytest.fixture
+def marcus():
+    return load_personas()["marcus_lee_vp_finops"]
+
+
 def make_turns(*texts: str) -> list[Turn]:
     """Build a transcript from lines: odd turns agent, even turns buyer."""
     return [

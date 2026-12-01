@@ -98,6 +98,24 @@ def test_a_pair_that_keeps_failing_is_reported_short_not_retried_forever(isolate
     assert result.short == ["discovery_first x Dana Reyes: 0/2"]
 
 
+def test_five_clean_runs_per_pair_all_run(isolated_db):
+    """Regression: the attempt limit used to shrink with each success and stop at 4 of 5."""
+    with Store(isolated_db) as store:
+        result = run_suite(store, suite_id="s1", personas=[DANA],
+                           agent_kinds=("discovery_first",), runs=5,
+                           run_one=lambda p, k: make_run(), log=quiet)
+    assert (result.valid, result.short) == (5, [])
+
+
+def test_replacements_are_still_allowed_late_in_a_pair(isolated_db):
+    queue = [make_run(), make_run(), make_run(), make_run(), error_run(), error_run(), make_run()]
+    with Store(isolated_db) as store:
+        result = run_suite(store, suite_id="s1", personas=[DANA],
+                           agent_kinds=("discovery_first",), runs=5,
+                           run_one=lambda p, k: queue.pop(0), log=quiet)
+    assert (result.valid, result.excluded, result.short) == (5, 2, [])
+
+
 def test_a_suite_continues_where_it_stopped(isolated_db):
     with Store(isolated_db) as store:
         kwargs = dict(suite_id="s1", personas=[DANA], agent_kinds=("discovery_first",),

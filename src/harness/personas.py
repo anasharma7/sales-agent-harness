@@ -94,6 +94,12 @@ def _check_leak_phrases(facts: list[AgendaFact], where: str) -> None:
                     raise PersonaError(
                         f"{where}: leak phrase '{ph}' of fact '{fact.id}' appears in "
                         f"the behavior of '{other.id}'")
+                # Facts unlock in any order. If one fact's text carries another's leak
+                # phrase, earning the first makes the buyer leak the second (seen Dec 1).
+                if other is not fact and contains_phrase(other.fact, ph):
+                    raise PersonaError(
+                        f"{where}: leak phrase '{ph}' of fact '{fact.id}' appears in "
+                        f"the text of fact '{other.id}'; reword it so each fact stands alone")
 
 
 def _read_yaml(path: Path) -> dict:

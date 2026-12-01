@@ -49,8 +49,10 @@ def run_suite(store: Store, *, suite_id: str, personas: Sequence[Persona],
             saved = store.list_runs(suite_id=suite_id, agent_name=kind, persona_id=persona.id)
             have = sum(is_scorable(r.transcript) for r in saved)
             result.skipped += have
-            attempts = 0
-            while have < runs and attempts < (runs - have) + EXTRA_ATTEMPTS:
+            # Fixed before the loop. Recomputing it from `have` inside the loop shrank the
+            # limit with every success and stopped a 5-run pair at 4 (seen Dec 1).
+            attempts, limit = 0, (runs - have) + EXTRA_ATTEMPTS
+            while have < runs and attempts < limit:
                 attempts += 1
                 t = run_one(persona, kind)
                 store.save_transcript(t, suite_id=suite_id)

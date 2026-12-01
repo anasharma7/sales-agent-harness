@@ -107,3 +107,14 @@ def test_missing_unlock_keywords_fails(tmp_path):
                                "unlock_hint: h, leak_phrases: [frozen]}\n")
     with pytest.raises(PersonaError, match="unlock_keywords"):
         load_persona(path)
+
+
+def test_a_fact_that_carries_another_facts_leak_phrase_is_rejected(tmp_path):
+    # Facts unlock in any order: earning f2 first would make the buyer say "Tallyforge".
+    path = _one_fact(tmp_path,
+                     "  - {id: f1, fact: Piloting Tallyforge, cover_line: c, unlock_hint: h, "
+                     "unlock_keywords: [k], leak_phrases: [Tallyforge]}\n"
+                     "  - {id: f2, fact: Unhappy with Tallyforge, cover_line: c, unlock_hint: h, "
+                     "unlock_keywords: [k], leak_phrases: [unhappy]}\n")
+    with pytest.raises(PersonaError, match="text of fact 'f2'"):
+        load_persona(path)

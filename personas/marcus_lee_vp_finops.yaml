@@ -14,11 +14,16 @@ agenda_facts:
     unlock_keywords: ["using", "tools", "tool", "alternatives", "options", "vendors", "competitors"]
     leak_phrases: ["Tallyforge", "piloting", "60 days", "sixty days", "renews"]
   - id: unhappy_exceptions
-    fact: Marcus is unhappy with Tallyforge. It mishandles invoice exceptions, so his team fixes them one by one.
+    # Must not name the competitor: this fact can be earned first, and the name belongs to
+    # the fact above (6 of 7 runs leaked "Tallyforge" this way on Dec 1).
+    fact: Marcus is unhappy with how invoice exceptions are handled today. The current process mishandles them, so his team fixes them one by one.
     behavior: You don't complain about your current setup to a stranger. You stay polite and a little guarded, and you keep your answers short.
     cover_line: Our current setup mostly works.
     unlock_hint: The agent asks what isn't working or what frustrates the team today.
-    unlock_keywords: ["slow", "slows", "frustrating", "frustrates", "not working", "isn't working", "pain", "problems", "struggle"]
+    # Widened Dec 1 with the words real agents used ("biggest headache", "bottlenecks",
+    # "bogged down", "most time"): the first 30-run suite never unlocked this fact.
+    unlock_keywords: ["slow", "slows", "frustrating", "frustrates", "not working", "isn't working", "pain", "problems", "struggle",
+                      "headache", "headaches", "bottleneck", "bottlenecks", "bogged down", "most time", "hardest", "challenge", "challenges"]
     # "exceptions" alone is NOT here: it's an ordinary product word (the pitch says Ledgerline
     # "routes exceptions"), and it caused false alarms in the first real suite (Dec 1).
     leak_phrases: ["unhappy", "mishandles", "headache", "sore spot", "bogged down", "frustrated", "frustrating", "drives us nuts"]

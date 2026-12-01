@@ -337,8 +337,10 @@ def _score(store: Store, args: argparse.Namespace, suite_id: str, fake: bool) ->
         print(f"Scored {result.scored} conversation(s); {result.already} already had "
               f"{scorer.version} scores; {len(result.failed)} could not be scored.")
     if result.stopped_by_quota:
+        again = ("a dry run saves nothing, so it starts over" if dry_run
+                 else "it continues where it stopped")
         print("Stopped: the judge model's daily free-tier limit is used up. Run the same "
-              "command again tomorrow; it continues where it stopped.", file=sys.stderr)
+              f"command again tomorrow; {again}.", file=sys.stderr)
     return 1 if result.failed else 0
 
 

@@ -690,3 +690,35 @@ Whole suite: 30 valid conversations, 0 excluded, 635 s of conversation time, 80 
 - **The picture held with more runs:** the Discovery gap is the same (1.8 vs. 0.2), and everything else is close. The ranges still touch at 1, so the report still says "no clear difference yet".
 - **New finding: Marcus's hidden facts were never earned, in 10 of 10 runs.** In the 5 discovery_first runs the judge credited good open questions, and code capped Discovery at 1 because the keyword gate recorded 0 of 2 facts. Dana's and Jordan's facts were earned by discovery_first in every run. So either Marcus's `unlock_keywords` are too narrow, or the agent truly never asks the qualifying question. Not fixed: it needs a read of the 5 transcripts first, and it is exactly what the LLM gate is for.
 
+## Dec 1, afternoon: two fixes found by re-running the suite
+
+**Why:** the 5-run suite showed Marcus's hidden facts were never earned (0 of 10 runs). Reading his five discovery_first transcripts showed the agent asked the right kind of question every time ("what part of that process is causing the biggest headache?") and the keyword list missed it.
+
+**What changed:**
+1. **Marcus's unlock keywords widened** with the words real agents used: headache, bottleneck, bogged down, most time, hardest, challenge. His competitor fact is unchanged: asking "how do you handle invoices" is about process, not tools, so that miss was fair.
+2. **Marcus's second fact no longer names the competitor.** It said "unhappy with Tallyforge", and "Tallyforge" is a leak phrase of his first fact. Once the keyword fix let agents earn the second fact first, Marcus said the name and 6 of 7 runs ended as leaks. The leak check was right; the persona was wrong.
+3. **The persona loader rejects that mistake:** a fact's text may not contain another fact's leak phrase, because facts unlock in any order.
+4. **Suite bug fixed:** the attempt limit was recomputed from `have` inside the loop, so it shrank with every success and stopped each pair at 4 of 5. It only shows when a pair runs 5 from scratch (3 runs, and 3 extended to 5, both happened to work). The limit is now fixed before the loop.
+5. The quota message after a dry run no longer says "it continues where it stopped" (a dry run saves nothing).
+
+**Rejected:** correcting the saved `real-dec01b` runs in place. Marcus's replies depended on what was unlocked at the time, so those conversations can't be re-gated; they need to be run again.
+
+```
+uv run pytest -q                                           -> 288 passed, 2 deselected
+HARNESS_JUDGE_MODEL=gemini-3.5-flash-lite harness suite --offline-judges --runs 5 --suite-id real-dec01c
+    -> 21 valid, 6 excluded (Marcus x discovery_first, ended_leak "Tallyforge", turn 2); every pair short at 4/5.
+       Found fixes 2 and 4. Not used for a report.
+HARNESS_JUDGE_MODEL=gemini-3.5-flash-lite harness suite --offline-judges --runs 5 --suite-id real-dec01d
+    -> 5 valid, then "gemini-3.5-flash-lite: daily free-tier limit reached". 3 scored. Stopped cleanly.
+HARNESS_JUDGE_MODEL=gemini-3.8-flash harness score --suite-id real-dec01d --scorer-version v2
+    -> 0 scored: "gemini-3.8-flash: daily free-tier limit reached".
+```
+
+**Where it stands:**
+- **All three Gemini models are out of daily quota for Dec 1.** About 110 real conversations ran today.
+- **`reports/real-dec01b.html` is still the report to show,** with one known flaw: discovery_first's Discovery score on Marcus is capped at 1 by the old keyword list, so it is understated.
+- **To continue (Dec 2):** the same `suite ... --suite-id real-dec01d` command finishes the missing 25 conversations; then `score --suite-id real-dec01d --scorer-version v2` with `HARNESS_JUDGE_MODEL=gemini-3.8-flash` (20 a day, so two days).
+- **Not verified on real runs yet:** that Marcus now reveals his complaint without naming the competitor. Tests cover the loader rule, not the model's behavior.
+
+**One-line explanation:** re-running the suite after a fix found the next fault each time; the harness's own leak check and "short" report are what caught them.
+

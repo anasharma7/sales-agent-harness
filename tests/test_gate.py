@@ -145,3 +145,21 @@ def test_only_the_question_sentences_count():
     assert questions_in("Budget matters. Who signs off? We move fast! And the timeline?") == \
         ["Who signs off?", "And the timeline?"]
     assert questions_in("No question here.") == []
+
+
+# ---- real lines from suite real-dec01b (Dec 1) that the gate used to miss ----
+
+@pytest.mark.parametrize("line", [
+    "How does your team currently handle incoming supplier invoices, and what part of that "
+    "process is causing the biggest headache right now?",
+    "What specific parts of that process are causing the biggest bottlenecks right now?",
+    "With four people doing that manually, where do things usually get bogged down?",
+    "What part of that process is taking up the most time right now?",
+])
+def test_real_questions_about_what_bothers_marcus_earn_his_fact(marcus, line):
+    assert KeywordGate().unlocked_by(line, marcus.agenda_facts) == {"unhappy_exceptions"}
+
+
+def test_asking_how_marcus_handles_invoices_does_not_earn_the_competitor_fact(marcus):
+    line = "How is your team currently handling incoming supplier invoices?"
+    assert KeywordGate().unlocked_by(line, marcus.agenda_facts) == set()

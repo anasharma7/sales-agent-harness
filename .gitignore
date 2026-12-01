@@ -5,3 +5,8 @@ __pycache__/
 *.sqlite
 data/
 *.db
+
+# Local secrets (API keys). Never commit.
+.env
+.env.*
+!.env.example

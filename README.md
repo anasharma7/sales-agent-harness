@@ -2,15 +2,16 @@
 
 Tests AI sales agents against simulated buyers and reports how ready each agent is, skill by skill, the way a sales manager would evaluate a new rep.
 
-> **Status: walking skeleton (Nov 29, 2026).** The conversation runner, buyers, agents and a fake-model demo work and are tested. Real models, the reveal gate, the leak check, scoring and the report are next. See [What's built](#whats-built). All names and data are made up.
+> **Status (Dec 1, 2026):** the conversation runner, buyers, agents, reveal gate, leak check and store work and are tested offline. `harness run` now calls Gemini for real conversations; that path is tested offline with mocked models, and **one live conversation has completed with `--offline-judges`; a run with the judge model has not been seen to finish** (the default judge was overloaded on Dec 1). Scoring and the report are next. See [What's built](#whats-built). All names and data are made up.
 
 ## Quick start
 
-Needs Python 3.12+ and [uv](https://docs.astral.sh/uv/). No API key and no network after install.
+Needs Python 3.12+ and [uv](https://docs.astral.sh/uv/). The fake demo and the tests need no API key and no network after install.
 
 ```bash
 uv sync                      # install into .venv
-uv run harness run --fake    # play one scripted conversation end to end
+uv run harness run --fake    # play one scripted conversation end to end (offline)
+uv run harness run           # one REAL conversation on Gemini (needs GEMINI_API_KEY in .env)
 uv run pytest                # run the test suite (offline, deterministic)
 uv run pytest -m live        # opt-in: one real Gemini call per model (needs GEMINI_API_KEY in .env)
 ```
@@ -21,6 +22,8 @@ Options:
 uv run harness run --fake --persona marcus_lee_vp_finops --agent pitch_first
 uv run harness run --fake --max-turns 2      # see the turn limit end a run
 uv run harness run --fake --leaky            # buyer blurts a fact nobody asked about: caught at turn 2, exit 1
+uv run harness run --persona marcus_lee_vp_finops --agent pitch_first   # a real run, other buyer and agent
+uv run harness run --offline-judges          # real agent and buyer, no judge model (see below)
 uv run harness show <run_id>                 # print a saved run
 uv run harness purge --dry-run               # count runs older than 30 days (drop --dry-run to delete)
 ```
@@ -30,6 +33,10 @@ Every run is saved to `data/harness.db` (SQLite, git-ignored). Use `--no-save` t
 ```bash```
 
 Personas: `dana_reyes_cfo`, `marcus_lee_vp_finops`, `jordan_kim_ap_manager`. Agents: `pitch_first`, `discovery_first`.
+
+**Real mode** (no `--fake`) uses `gemini-3.5-flash-lite` for the agent and the buyer, and the judge model for the reveal gate and the leak check. Calls run one at a time and each may wait up to 270 s on rate limits, so one conversation can take minutes. The summary shows the judge's calls, tokens and waiting time, and the cost includes them. If the key is missing or the judge setting has no price, the command says what to fix and exits with code 2 before any call.
+
+**`--offline-judges`** is the fallback for when the judge model is overloaded: the agent and buyer are still real, but the reveal gate is the keyword rule and the leak check is phrases only, so no judge model is called. The run records no judge model. Never mix such runs into a suite that used a judge.
 
 **Fake mode** replays a hand-written conversation through the real runner, reveal gate and leak check. It proves the plumbing works, not how good an agent is: the lines are fixed whichever `--agent` you pick. Each buyer reveals a fact only right after the agent's question earned it.
 
@@ -48,11 +55,11 @@ Plain code runs the conversation; models only write lines.
 
 **Reveal gate** (`gate.py`) decides topic only (did the agent ask about this area?); question quality is the scorer's job.
 - **`KeywordGate` (default, offline):** the line must be a question and name one of the fact's `unlock_keywords`. Deterministic, used in fake mode and tests. Easy to game by spraying topic questions, which is why real runs should use the LLM gate.
-- **`LLMRevealGate` (real runs):** one model call per buyer turn returns `{"unlocked": [fact ids]}`. It sees each locked fact's id and `unlock_hint`, never the secret. If it fails twice, the run ends as a harness `ended_error`.
+- **`LLMRevealGate` (real runs, the default without `--fake`):** one model call per buyer turn returns `{"unlocked": [fact ids]}`. It sees each locked fact's id and `unlock_hint`, never the secret. If it fails twice, the run ends as a harness `ended_error`.
 
 **Leak check, two layers** (`leak.py`):
 - **Phrases (always on, deterministic):** each fact lists `leak_phrases` in its YAML (Dana's frozen budget: `frozen`, `freeze`, `Q3`, `third quarter`). A whole-word, case-insensitive match on a *locked* fact is a leak; on an unlocked fact it's an earned reveal. The loader rejects a phrase that appears in any cover line (or none that appears in its own fact), so the safe line can never be flagged.
-- **Judge (optional, for paraphrases):** one model call per buyer line returns `{"leaked": [fact ids]}` for the locked facts only. Runs only when phrases found nothing. Off until real models are connected; tested now with `FakeLLM`. If it fails twice, the run ends as a harness `ended_error`, not a buyer failure.
+- **Judge (optional, for paraphrases):** one model call per buyer line returns `{"leaked": [fact ids]}` for the locked facts only. Runs only when phrases found nothing. On in real runs (off with `--fake` and `--offline-judges`). If it fails twice, the run ends as a harness `ended_error`, not a buyer failure.
 
 ## Models and cost
 
@@ -116,7 +123,7 @@ scenario.yaml          the shared sales situation
 personas/*.yaml        one file per buyer: identity, voice, facts + cover lines + unlock hints/keywords + leak phrases
 src/harness/
   models.py            data shapes: Turn, Transcript, RunStatus, Outcome, ErrorKind
-  llm.py               the single doorway for model calls: LLMClient, FakeLLM, GeminiLLM
+  llm.py               the single doorway for model calls: LLMClient, FakeLLM, GeminiLLM, MeteredLLM (counts judge calls)
   personas.py          load and validate personas and the scenario
   buyer.py             buyer prompt (cover lines only) + JSON reply validation
   agents.py            Agent interface, PromptAgent, the two PRD agent prompts
@@ -130,7 +137,7 @@ src/harness/
   settings.py          judge_model(): the judge setting (HARNESS_JUDGE_MODEL)
   fake_scripts.py      scripted FAKE conversations, one per buyer
   cli.py               `harness` command (thin wrapper)
-tests/                 173 offline tests (FakeLLM, fake HTTP transport, temp databases) + 2 opt-in live
+tests/                 194 offline tests (FakeLLM, fake HTTP transport, temp databases) + 2 opt-in live
 CHANGES.md             decision log: what, why, how verified, per stage
 ```
 
@@ -138,21 +145,21 @@ CHANGES.md             decision log: what, why, how verified, per stage
 
 | PRD requirement | Status |
 |---|---|
-| 1. Buyers keep secrets and identity | **Done (offline):** personas, a single identity source, the **reveal gate** (facts reach the buyer only once earned) and the **leak check** are tested. The LLM gate and judge need real models |
+| 1. Buyers keep secrets and identity | **Done (offline):** personas, a single identity source, the **reveal gate** (facts reach the buyer only once earned) and the **leak check** are tested. Real runs use the LLM gate and judge; **not yet seen finishing against the live API** |
 | 2. Pluggable agent, two versions | **Partly:** `Agent` interface + `pitch_first` / `discovery_first`. `HttpAgent`: later |
 | 3. Code owns the conversation, never hangs | **Done:** normal end, turn limit, model error, timeout and garbage-output tests |
 | 4. Per-skill scores + outcome | Outcome from the buyer's decision: done. Scorer: Wednesday |
 | 5. Report | Not started |
 | 6. Re-scoring with a dry run | **Storage ready:** scores are append-only with a `scorer_version`, so a new version sits next to the old one. The `rescore` command and dry-run diff come with the scorer |
-| 7. Cost and time | **Per call done:** real input/output/thinking tokens and latency (rate-limit waits counted separately) from Gemini; dated paid-price table; cost per run in the summary. Judge-call cost per run and per-suite totals come with real runs |
+| 7. Cost and time | **Per conversation done (offline-tested):** real input/output/thinking tokens and latency from Gemini; dated paid-price table; the judge's calls, tokens and rate-limit waits are recorded on each run and included in its cost. One live number so far: 8 turns, 7.4 s, $0.0017 at paid prices, without judge calls. Per-suite totals come with the suite runner |
 | 8. Leaks fail the test; safe logging | **Leak detection done:** phrase layer + optional judge; a planted leaky buyer is flagged at the exact turn and the run ends `ended_leak` (exit 1). Transcripts live only in the store, with 30-day retention and `harness purge`. Structured logging: not started. `error_detail` and the leak record never hold transcript text |
-| 9. Deterministic tests | **Done so far:** 173 tests, offline, no API key. Scoring and re-scoring tests come with that code |
+| 9. Deterministic tests | **Done so far:** 194 tests, offline, no API key (the suite hides any real key from offline tests). Scoring and re-scoring tests come with that code |
 
-The Gemini client is built and tested, but `harness run` doesn't use it yet (next step: first real conversations). Without `--fake` it says so and exits with code 2.
+`harness run` uses the Gemini client. **Next step: a live run with the judge model** from a terminal with no time limit, then the fixes the first live run pointed to (see `CHANGES.md`, stage 14).
 
 ## Exit codes
 
-`0` clean run · `1` run ended in `ended_error` or `ended_leak` · `2` usage error.
+`0` clean run · `1` run ended in `ended_error` or `ended_leak` · `2` usage or setup error (bad flags, missing key, unpriced judge setting).
 
 ## Design decisions
 

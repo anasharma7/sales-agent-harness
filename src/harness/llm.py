@@ -19,7 +19,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
-from harness.models import LLMResponse, Message, Speaker, Turn
+from harness.models import JudgeUsage, LLMResponse, Message, Speaker, Turn
 
 
 @runtime_checkable
@@ -95,6 +95,53 @@ class FakeLLM:
             output_tokens=None,
             latency_s=time.perf_counter() - start,
         )
+
+
+class MeteredLLM:
+    """Wraps a model client and keeps every response it returned.
+
+    Used for the judge: the reveal gate and the leak judge return only fact ids,
+    so without this their tokens and time would be lost. The runner calls mark()
+    when a run starts and usage_since(mark) when it ends.
+
+    Counts replies the client returned. A call that raised (HTTP error, timeout,
+    no text) returned no token counts, so it adds nothing.
+    """
+
+    def __init__(self, inner: LLMClient):
+        self.inner = inner
+        self.model: str | None = getattr(inner, "model", None)
+        self._responses: list[LLMResponse] = []
+        self._lock = threading.Lock()   # the runner calls models from worker threads
+
+    def __repr__(self) -> str:
+        return f"MeteredLLM({self.inner!r})"
+
+    def complete(self, system: str, messages: Sequence[Message]) -> LLMResponse:
+        response = self.inner.complete(system, messages)
+        with self._lock:
+            self._responses.append(response)
+        return response
+
+    def mark(self) -> int:
+        """A bookmark: how many responses have been recorded so far."""
+        with self._lock:
+            return len(self._responses)
+
+    def usage_since(self, mark: int = 0) -> JudgeUsage:
+        with self._lock:
+            got = self._responses[mark:]
+
+        def total(counts: list[int | None]) -> int | None:   # any unknown makes the total unknown
+            return None if None in counts else sum(counts)
+
+        return JudgeUsage(
+            calls=len(got),
+            input_tokens=total([r.input_tokens for r in got]),
+            output_tokens=total([r.output_tokens for r in got]),
+            thought_tokens=total([r.thought_tokens for r in got]),
+            latency_s=sum(r.latency_s for r in got),
+            wait_s=sum(r.wait_s for r in got))
 
 
 class BadOutputError(ValueError):

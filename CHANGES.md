@@ -388,3 +388,71 @@ uv run pytest -q   (run 3 times)   -> 173 passed, 2 deselected (15 new)
 Key new tests: the transport receives `timeout_s = 60.0` on every request; a `TimeoutError` or `URLError` fails after one request with no sleep; 429s that each take a full 60 s never push a call past 270 s (< 300 s); `timeout_s > deadline_s` is refused; the judge defaults to `gemini-3.8-flash`, can be switched by setting, and an unpriced model is refused; a run records its judge model (`None` offline); two judge models in one run are refused; every score records its judge, and a blank one is refused; a second judge in the same suite is refused for runs and for scores, including inside one batch, while a new suite or a new `scorer_version` is allowed; old `scores` tables are migrated.
 
 **Explain it in one line:** "A stuck request fails in 60 seconds; only rate limits get the longer 270-second budget, which always ends before the runner's 300 seconds; and the judge is a setting that's recorded on every run and score, with the store refusing to mix judges inside a suite."
+
+## Stage 14: `harness run` calls Gemini; judge calls are counted (2026-12-01)
+
+**Asked by Ana:** Neharika wants real Gemini runs; a scripted run doesn't count. This stage was rebuilt from `main` (commit 4db7b10). An earlier, unfinished local attempt at stage 14 was not used.
+
+**Partly verified live (Dec 1, see "First live runs" below).** One real conversation completed with `--offline-judges`. A run with the judge model has **not** been seen to finish.
+
+**What:**
+- `cli.py`: without `--fake`, `harness run` builds three clients in `real_llms()`: agent and buyer on `gemini-3.5-flash-lite`, and one judge client on the `HARNESS_JUDGE_MODEL` setting, shared by `LLMRevealGate` and `LLMLeakJudge`. Real runs give each call 300 s (`GEMINI_RUNNER_TIMEOUT_S`); fake runs keep 20 s; `--timeout` overrides either. New `--offline-judges`. A missing key or an unpriced judge setting prints what to fix and exits 2 before any call. `--leaky` without `--fake`, and `--fake` with `--offline-judges`, are refused (exit 2).
+- `llm.py`: `MeteredLLM`, a wrapper that keeps every response a client returned.
+- `models.py`: `JudgeUsage` (calls, input/output/thinking tokens, latency, rate-limit wait) and `Transcript.judge_usage`.
+- `runner.py`: bookmarks the judge meter when a run starts and records only that run's judge calls when it ends.
+- `store.py`: six `judge_*` columns on `runs`, with a migration for older databases.
+- Summary: a `Judge:` line, and `Cost:` now includes the judge calls.
+- `tests/conftest.py`: every offline test runs with no `GEMINI_API_KEY` and an invisible `.env`.
+
+**Decisions:**
+
+| Topic | Decision | Rejected alternative |
+|---|---|---|
+| Where judge tokens live | Totals on the run (`JudgeUsage`) | On a `Turn` (judge calls write no line; a fake turn would corrupt the transcript) |
+| How they're collected | A wrapper around the judge client | Changing the gate and leak-judge interfaces to return responses (touches every caller and test) |
+| One judge client for gate and leak check | Yes: one model, one meter | Two clients (two meters to add up, and the "one judge per run" rule would need a second check) |
+| Judge overloaded | `--offline-judges`, chosen by the person running it | Silent fallback to the keyword gate (a run would change meaning without anyone deciding) |
+| Unknown counts | Any unreported count makes that total, and the cost, unknown | Estimating (the repo never estimates tokens) |
+
+**Why the test guard:** `harness run` used to refuse real mode, so a test could call it safely. Now it would call Gemini on any laptop with a `.env`. The old test `test_real_mode_is_not_available_yet` was removed, and `conftest.py` hides the key from every test not marked `live`.
+
+**Known limits:**
+- A judge call that raised (HTTP error, timeout, a reply with no text) reports no tokens, so it adds nothing to `JudgeUsage`. A reply Gemini billed but that carried no text is therefore not counted.
+- A judge call that timed out keeps running in the background (Python can't stop a thread). If it finishes after its run ended, its tokens are not counted for that run and could be counted for the next run using the same judge client.
+- `--offline-judges` runs and judged runs measure different things. The store keeps them apart inside a suite (one judge per suite), but a single run has no suite, so that is on the person running it.
+- The buyer still only has cover lines before a fact unlocks (behavior per fact is planned for Dec 2).
+
+**How verified:**
+```
+uv run pytest -q                           -> 194 passed, 2 deselected (22 new, 1 removed)
+same, with a dummy GEMINI_API_KEY in .env  -> 194 passed (no test saw the key)
+uv run harness run --no-save   (no key)    -> "Can't start a real run: GEMINI_API_KEY is not set...", exit 2
+uv run harness run --fake --no-save        -> unchanged 6-turn Dana run, outcome follow_up, exit 0
+uv run harness run --leaky                 -> refused, exit 2
+```
+Key new tests: a real run sends the gate and the leak check to the same judge client and earns a fact on the right turn; judge tokens appear in the summary and in the cost; judge usage round-trips through the store; real runs get 300 s per call, fake runs 20 s, `--timeout` wins; `--offline-judges` never calls the judge and records no judge model; a missing key and an unpriced judge exit 2 with no traceback and no key in the message; an overloaded judge ends the run as a harness `ended_error` on the exact turn; each run counts only its own judge calls; a stage-13 database is migrated.
+
+**Explain it in one line:** "Without `--fake`, the same runner now talks to Gemini; one judge model referees both the reveal gate and the leak check, and a small wrapper counts its tokens so a conversation's cost includes the judge."
+
+### First live runs (2026-12-01, about 01:00 PT, on Ana's Mac, free tier)
+
+```
+uv run pytest -q                                  -> 194 passed, 2 deselected (real .env present; no test saw the key)
+uv run harness run --offline-judges               -> run 997e71aaf312: completed, meeting_booked, 8 turns, 7.36 s,
+                                                     3105 tokens, $0.001704 at paid prices, saved to data/harness.db
+single judge call, gemini-3.8-flash               -> HTTP 503 "high demand" (still overloaded)
+single judge call, gemini-3.6-flash               -> OK: in=16 out=5 thinking=82, 20.0 s
+uv run harness run                (judge 3.8)     -> stopped by a 170 s tool limit, nothing printed
+HARNESS_JUDGE_MODEL=gemini-3.6-flash harness run --max-turns 4
+                                                  -> stopped by a 172 s tool limit, nothing printed
+```
+The three stopped runs were cut off by the time limit of the tool that launched them, not by the harness. They saved nothing. A judged run needs a terminal with no time limit.
+
+**What the one completed run showed (discovery_first vs. Dana, keyword gate):**
+1. **The keyword gate gave credit for a pitch.** Turn 5 was a product pitch that mentioned "ROI" and ended with a demo request; the gate marked `payback_under_6mo` as earned and Dana stated her payback rule on turn 6. The agent never asked about payback. This is the gaming weakness named in stage 10, seen live.
+2. **Dana acted against a fact she didn't know.** `budget_frozen_q3` was never unlocked, so her prompt had only the cover line, and she booked a meeting on turn 8. A CFO with a frozen budget would not. This is the "behavior before a fact unlocks" gap.
+3. **The agent invented a claim** ("payback is typically under 90 days"). Nothing checks agent claims against the scenario yet.
+4. **A non-zero thinking count was seen for the first time** (82 on `gemini-3.6-flash`), reported separately from output as assumed in stage 12.
+5. **A run prints nothing until it ends,** so a slow judge looks like a hang. Progress lines without conversation text belong in the logging work (requirement 8).
+
+**Open decision for Ana and Neharika:** `gemini-3.8-flash` is still overloaded. The agreed fallback is `HARNESS_JUDGE_MODEL=gemini-3.6-flash` in `.env`. It was used above for single calls only; `.env` was not changed.

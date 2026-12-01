@@ -14,10 +14,15 @@ from harness import __version__
 from harness.agents import AGENT_KINDS, make_agent
 from harness.buyer import Buyer
 from harness.fake_scripts import SCRIPTS, fake_llms
+from harness.gate import KeywordGate, LLMRevealGate
+from harness.leak import LLMLeakJudge
+from harness.llm import (AGENT_BUYER_MODEL, GEMINI_RUNNER_TIMEOUT_S, GeminiLLM, LLMClient,
+                         MeteredLLM, MissingKeyError)
 from harness.models import RunStatus, Speaker, Transcript
 from harness.personas import Persona, load_personas, load_scenario
 from harness.pricing import PRICES_RETRIEVED, cost_usd, total_cost_usd
 from harness.runner import DEFAULT_MAX_TURNS, DEFAULT_TIMEOUT_S, run_conversation
+from harness.settings import SettingsError, judge_model
 from harness.store import RETENTION_DAYS, Store, default_db_path
 
 FAKE_BANNER = ("=== FAKE MODE: scripted lines, no model calls. "
@@ -33,12 +38,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     run = commands.add_parser("run", help="run one conversation and print the transcript")
     run.add_argument("--fake", action="store_true",
-                     help="use scripted fake models (offline, no API key)")
+                     help="use scripted fake models (offline, no API key). "
+                          "Without it, the run calls Gemini (needs GEMINI_API_KEY in .env)")
+    run.add_argument("--offline-judges", action="store_true",
+                     help="real agent and buyer, but no judge model: keyword reveal gate and "
+                          "phrase-only leak check (use when the judge model is overloaded)")
     run.add_argument("--persona", default="dana_reyes_cfo", choices=sorted(SCRIPTS))
     run.add_argument("--agent", default="discovery_first", choices=AGENT_KINDS)
     run.add_argument("--max-turns", type=int, default=DEFAULT_MAX_TURNS)
-    run.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S,
-                     help="seconds allowed per model call")
+    run.add_argument("--timeout", type=float, default=None,
+                     help=f"seconds allowed per model call (default {DEFAULT_TIMEOUT_S:.0f} with "
+                          f"--fake, {GEMINI_RUNNER_TIMEOUT_S:.0f} for real runs)")
     run.add_argument("--leaky", action="store_true",
                      help="fake buyer blurts a fact nobody asked about on turn 2, to show the leak check")
     run.add_argument("--no-save", action="store_true", help="don't save the run to the database")
@@ -101,34 +111,91 @@ def format_summary(t: Transcript, on: date | None = None) -> str:
               for x in (turn.input_tokens, turn.output_tokens, turn.thought_tokens)]
     rows.append(("Tokens", "unknown (not reported)" if None in tokens or not tokens
                  else f"{sum(tokens)} (in+out+thinking)"))
-    cost = total_cost_usd([cost_usd(turn.model, turn.input_tokens, turn.output_tokens,
-                                    turn.thought_tokens, on or date.today())
-                           for turn in t.turns])
+    day = on or date.today()
+    costs = [cost_usd(turn.model, turn.input_tokens, turn.output_tokens,
+                      turn.thought_tokens, day) for turn in t.turns]
+    ju = t.judge_usage
+    if ju is not None:
+        judge_tokens = (ju.input_tokens, ju.output_tokens, ju.thought_tokens)
+        rows.append(("Judge", f"{ju.calls} call(s) to {t.judge_model}, "
+                     + ("tokens unknown" if None in judge_tokens
+                        else f"{sum(judge_tokens)} tokens")
+                     + f", {ju.latency_s:.1f}s (of which {ju.wait_s:.0f}s rate-limit wait)"))
+        if ju.calls:   # the judge is part of what a conversation costs
+            costs.append(cost_usd(t.judge_model, *judge_tokens, day))
+    cost = total_cost_usd(costs)
     rows.append(("Cost", "unknown (no tokens or price)" if cost is None else
-                 f"${cost:.6f} at Gemini paid prices (table of {PRICES_RETRIEVED}); "
-                 "free tier, so $0 billed"))
+                 f"${cost:.6f} at Gemini paid prices (table of {PRICES_RETRIEVED}), "
+                 + ("judge calls included" if ju is not None and ju.calls else "no judge calls")
+                 + "; free tier, so $0 billed"))
     return "\n".join(f"{label + ':':<11} {value}" for label, value in rows)
 
 
+def real_llms(offline_judges: bool) -> tuple[LLMClient, LLMClient, MeteredLLM | None]:
+    """(agent_llm, buyer_llm, judge_llm) for a real run. The judge is None with
+    --offline-judges. The judge model is read once here, from the setting.
+
+    Kept as one small function so tests can swap in fake models for the whole run.
+    """
+    agent_llm = GeminiLLM.from_env(AGENT_BUYER_MODEL)
+    buyer_llm = GeminiLLM.from_env(AGENT_BUYER_MODEL)
+    judge_llm = None if offline_judges else MeteredLLM(GeminiLLM.from_env(judge_model()))
+    return agent_llm, buyer_llm, judge_llm
+
+
+def real_banner(agent_llm: LLMClient, judge_llm: MeteredLLM | None) -> str:
+    judge = (f"judge: {judge_llm.model} (reveal gate, leak check)" if judge_llm is not None
+             else "judge: OFFLINE (keyword reveal gate, phrase-only leak check)")
+    return (f"=== REAL MODE: Gemini API. agent and buyer: "
+            f"{getattr(agent_llm, 'model', 'unknown')} · {judge} ===")
+
+
 def cmd_run(args: argparse.Namespace) -> int:
-    if not args.fake:
-        print("Real models aren't connected yet (waiting on an API key). Use --fake.",
+    if args.fake and args.offline_judges:
+        print("--offline-judges only applies to real runs; --fake is already offline.",
               file=sys.stderr)
+        return 2
+    if args.leaky and not args.fake:
+        print("--leaky plants a scripted leak, so it only works with --fake.", file=sys.stderr)
         return 2
 
     scenario = load_scenario()
     persona = load_personas()[args.persona]
-    agent_llm, buyer_llm = fake_llms(persona.id, leaky=args.leaky)
+    gate, leak_judge = None, None   # None = the runner's offline defaults
+    if args.fake:
+        agent_llm, buyer_llm = fake_llms(persona.id, leaky=args.leaky)
+        banner, timeout_s = FAKE_BANNER, args.timeout or DEFAULT_TIMEOUT_S
+    else:
+        try:
+            agent_llm, buyer_llm, judge_llm = real_llms(args.offline_judges)
+        except (MissingKeyError, SettingsError) as e:
+            # A setup problem, not a failed run: say what to fix, no traceback.
+            print(f"Can't start a real run: {e}\n"
+                  "Use --fake for the offline scripted demo.", file=sys.stderr)
+            return 2
+        if judge_llm is not None:   # one judge client for both roles: one model, one meter
+            gate, leak_judge = LLMRevealGate(judge_llm), LLMLeakJudge(judge_llm)
+        else:
+            gate = KeywordGate()
+        banner = real_banner(agent_llm, judge_llm)
+        # Longer than the client's 270 s rate-limit budget, so a quota wait isn't a "hang".
+        timeout_s = args.timeout or GEMINI_RUNNER_TIMEOUT_S
+
     agent = make_agent(args.agent, scenario, agent_llm,
                        buyer_name=persona.name, buyer_role=persona.role)
     buyer = Buyer(persona, scenario, buyer_llm)
 
-    t = run_conversation(agent, buyer, max_turns=args.max_turns, call_timeout_s=args.timeout)
-
-    print(FAKE_BANNER)
+    print(banner)
     print(f"Scenario:  {scenario.product} -> {scenario.buyer_company}")
     print(f"Agent:     {agent.name}")
     print(f"Buyer:     {persona.label}")
+    if not args.fake:
+        print("Calling Gemini one call at a time; rate limits can make this take minutes...",
+              file=sys.stderr, flush=True)
+
+    t = run_conversation(agent, buyer, max_turns=args.max_turns, call_timeout_s=timeout_s,
+                         gate=gate, leak_judge=leak_judge)
+
     print(f"Run:       {t.run_id}\n")
     print(format_transcript(t, persona))
     print()

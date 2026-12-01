@@ -20,7 +20,7 @@ from harness.agents import Agent
 from harness.buyer import Buyer
 from harness.gate import KeywordGate, RevealGate
 from harness.leak import LeakJudge, check_leak
-from harness.llm import BadOutputError
+from harness.llm import BadOutputError, MeteredLLM
 from harness.models import ErrorKind, Leak, Outcome, RunStatus, Speaker, Transcript, Turn
 
 T = TypeVar("T")
@@ -95,6 +95,17 @@ def _judge_model_of(*judges: object) -> str | None:
     return models.pop() if models else None
 
 
+def _judge_meter_of(*judges: object) -> MeteredLLM | None:
+    """The metered client behind the LLM judges, if they use one. The gate and the
+    leak judge share one judge client, so there is at most one meter per run."""
+    meters = {id(m): m for m in (getattr(j, "llm", None) for j in judges)
+              if isinstance(m, MeteredLLM)}
+    if len(meters) > 1:
+        raise ValueError("one metered judge client per run: give the gate and the "
+                         "leak judge the same client")
+    return next(iter(meters.values()), None)
+
+
 def run_conversation(
     agent: Agent,
     buyer: Buyer,
@@ -115,6 +126,8 @@ def run_conversation(
     """
     gate = gate or KeywordGate()
     judge_model = _judge_model_of(gate, leak_judge)   # raises before the run if they disagree
+    meter = _judge_meter_of(gate, leak_judge)
+    meter_mark = meter.mark() if meter else 0         # count only this run's judge calls
     # Bad settings are a programmer error, caught before the run starts.
     if max_turns < 1 or retries < 0 or call_timeout_s <= 0:
         raise ValueError("need max_turns >= 1, retries >= 0, call_timeout_s > 0")
@@ -128,7 +141,8 @@ def run_conversation(
         return Transcript(
             run_id=run_id, agent_name=agent.name, persona_id=buyer.persona.id,
             turns=tuple(turns), status=status, outcome=outcome,
-            elapsed_s=time.perf_counter() - started, judge_model=judge_model, **error,
+            elapsed_s=time.perf_counter() - started, judge_model=judge_model,
+            judge_usage=meter.usage_since(meter_mark) if meter else None, **error,
         )
 
     def fail(who: Speaker | None, n: int, kind: ErrorKind, detail: str) -> Transcript:

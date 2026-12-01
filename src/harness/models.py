@@ -75,6 +75,21 @@ class LLMResponse:
 
 
 @dataclass(frozen=True)
+class JudgeUsage:
+    """Totals for one run's judge calls (reveal gate + leak judge).
+
+    Judge calls write no line in the conversation, so their tokens can't live on
+    a Turn. A token total is None if any call didn't report it: never estimated.
+    """
+    calls: int
+    input_tokens: int | None
+    output_tokens: int | None
+    thought_tokens: int | None
+    latency_s: float           # wall time of all judge calls, rate-limit waits included
+    wait_s: float              # part of latency_s spent waiting out rate limits
+
+
+@dataclass(frozen=True)
 class Turn:
     """One line in the conversation. Odd n = agent, even n = buyer."""
     n: int
@@ -104,6 +119,7 @@ class Transcript:
     error_detail: str | None = None      # short reason, e.g. "TimeoutError: 20.0s"; never transcript text
     leak: Leak | None = None             # set only for ENDED_LEAK
     judge_model: str | None = None       # model behind the LLM reveal gate / leak judge (None = none)
+    judge_usage: JudgeUsage | None = None  # tokens and time of this run's judge calls (None = not metered)
 
     def earned_facts(self) -> dict[str, int]:
         """Fact id -> the agent turn that earned it. Evidence the scorer and report cite."""

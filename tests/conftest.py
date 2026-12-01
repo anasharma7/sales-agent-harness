@@ -14,6 +14,23 @@ def isolated_db(tmp_path, monkeypatch):
     return path
 
 
+@pytest.fixture(autouse=True)
+def no_real_key(request, tmp_path, monkeypatch):
+    """Offline tests must never find a real API key, even on a laptop that has a .env.
+
+    Without this, a test that starts a real-mode run could call Gemini and spend
+    quota. Tests marked `live` are the one exception: they need the key.
+    """
+    if request.node.get_closest_marker("live"):
+        return
+    import harness.env
+    missing = tmp_path / "no.env"
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("HARNESS_JUDGE_MODEL", raising=False)
+    monkeypatch.setattr(harness.env, "ENV_PATH", missing)
+    monkeypatch.setattr(harness.env.load_dotenv, "__defaults__", (missing,))
+
+
 @pytest.fixture
 def scenario():
     return load_scenario()

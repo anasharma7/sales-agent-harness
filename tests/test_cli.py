@@ -50,11 +50,6 @@ def test_short_turn_limit_shows_no_decision(capsys):
     assert "Outcome:    no_decision" in out
 
 
-def test_real_mode_is_not_available_yet(capsys):
-    assert main(["run"]) == 2
-    assert "--fake" in capsys.readouterr().err
-
-
 def test_unknown_persona_is_rejected():
     with pytest.raises(SystemExit):
         main(["run", "--fake", "--persona", "nobody"])

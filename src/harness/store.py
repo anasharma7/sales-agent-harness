@@ -24,7 +24,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from harness.models import (ErrorKind, Leak, LeakMethod, Outcome, RunStatus, Speaker,
+from harness.models import (ErrorKind, JudgeUsage, Leak, LeakMethod, Outcome, RunStatus,
+                            Speaker,
                             Transcript, Turn)
 from harness.personas import REPO_ROOT
 
@@ -50,7 +51,13 @@ CREATE TABLE IF NOT EXISTS runs (
     leak_turn     INTEGER,
     leak_method   TEXT,
     leak_phrase   TEXT,
-    judge_model   TEXT                    -- model behind the LLM reveal gate / leak judge (NULL = none)
+    judge_model   TEXT,                   -- model behind the LLM reveal gate / leak judge (NULL = none)
+    judge_calls          INTEGER,         -- judge calls in this run (NULL = not metered, e.g. offline)
+    judge_input_tokens   INTEGER,         -- totals over those calls; NULL = a call didn't report it
+    judge_output_tokens  INTEGER,
+    judge_thought_tokens INTEGER,
+    judge_latency_s      REAL,            -- wall time of the judge calls, rate-limit waits included
+    judge_wait_s         REAL             -- part of judge_latency_s spent waiting on rate limits
 );
 
 CREATE TABLE IF NOT EXISTS turns (
@@ -117,7 +124,9 @@ class ScoreRow:
 
 RUN_COLUMNS = ("run_id, created_at, suite_id, agent_name, persona_id, status, outcome, "
                "elapsed_s, failed_by, error_kind, error_turn, error_detail, "
-               "leak_fact_id, leak_turn, leak_method, leak_phrase, judge_model")
+               "leak_fact_id, leak_turn, leak_method, leak_phrase, judge_model, "
+               "judge_calls, judge_input_tokens, judge_output_tokens, judge_thought_tokens, "
+               "judge_latency_s, judge_wait_s")
 
 
 def default_db_path() -> Path:
@@ -150,7 +159,10 @@ class Store:
         CREATE TABLE IF NOT EXISTS never changes an existing table, so this does."""
         added = {
             "turns": (("thought_tokens", "INTEGER"), ("model", "TEXT")),
-            "runs": (("judge_model", "TEXT"),),
+            "runs": (("judge_model", "TEXT"), ("judge_calls", "INTEGER"),
+                     ("judge_input_tokens", "INTEGER"), ("judge_output_tokens", "INTEGER"),
+                     ("judge_thought_tokens", "INTEGER"), ("judge_latency_s", "REAL"),
+                     ("judge_wait_s", "REAL")),
             "scores": (("judge_model", "TEXT NOT NULL DEFAULT ''"),),
         }
         with self.conn:
@@ -173,19 +185,22 @@ class Store:
     def save_transcript(self, t: Transcript, *, suite_id: str | None = None,
                         created_at: datetime | None = None) -> None:
         """Save a run and all its turns in one transaction (all or nothing)."""
-        leak = t.leak
+        leak, ju = t.leak, t.judge_usage
         if suite_id is not None:
             self._check_one_judge_per_suite(suite_id, t.judge_model)
         try:
             with self.conn:   # commits on success, rolls back on any error
                 self.conn.execute(
-                    f"INSERT INTO runs ({RUN_COLUMNS}) VALUES ({','.join('?' * 17)})",
+                    f"INSERT INTO runs ({RUN_COLUMNS}) VALUES ({','.join('?' * 23)})",
                     (t.run_id, _iso(created_at or _now()), suite_id, t.agent_name,
                      t.persona_id, t.status, t.outcome, t.elapsed_s, t.failed_by,
                      t.error_kind, t.error_turn, t.error_detail,
                      leak.fact_id if leak else None, leak.turn if leak else None,
                      leak.method if leak else None, leak.phrase if leak else None,
-                     t.judge_model))
+                     t.judge_model,
+                     ju.calls if ju else None, ju.input_tokens if ju else None,
+                     ju.output_tokens if ju else None, ju.thought_tokens if ju else None,
+                     ju.latency_s if ju else None, ju.wait_s if ju else None))
                 self.conn.executemany(
                     """INSERT INTO turns (run_id, n, speaker, text, latency_s, input_tokens,
                                           output_tokens, attempts, earned, thought_tokens, model)
@@ -230,7 +245,11 @@ class Store:
     def _to_stored_run(self, row: tuple) -> StoredRun:
         (run_id, created_at, suite_id, agent_name, persona_id, status, outcome, elapsed_s,
          failed_by, error_kind, error_turn, error_detail,
-         leak_fact_id, leak_turn, leak_method, leak_phrase, judge_model) = row
+         leak_fact_id, leak_turn, leak_method, leak_phrase, judge_model,
+         judge_calls, judge_in, judge_out, judge_thought, judge_latency_s, judge_wait_s) = row
+        judge_usage = (JudgeUsage(judge_calls, judge_in, judge_out, judge_thought,
+                                  judge_latency_s or 0.0, judge_wait_s or 0.0)
+                       if judge_calls is not None else None)
         turns = tuple(
             Turn(n=n, speaker=Speaker(speaker), text=text, latency_s=latency_s,
                  input_tokens=in_tok, output_tokens=out_tok, attempts=attempts,
@@ -248,7 +267,7 @@ class Store:
             elapsed_s=elapsed_s, failed_by=Speaker(failed_by) if failed_by else None,
             error_kind=ErrorKind(error_kind) if error_kind else None,
             error_turn=error_turn, error_detail=error_detail, leak=leak,
-            judge_model=judge_model)
+            judge_model=judge_model, judge_usage=judge_usage)
         return StoredRun(transcript, datetime.fromisoformat(created_at), suite_id)
 
     # ---- scores (append-only) --------------------------------------------

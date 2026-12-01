@@ -39,6 +39,7 @@ def test_the_request_goes_to_groq_in_chat_format_with_a_bearer_key():
     assert req["url"] == GROQ_URL
     assert req["headers"]["Authorization"] == f"Bearer {KEY}"
     assert "x-goog-api-key" not in req["headers"]
+    assert req["headers"]["User-Agent"] == "harness/0.1"   # the default urllib one gets a 403
     assert req["body"] == {"model": GROQ_JUDGE_MODEL, "messages": [
         {"role": "system", "content": "You are a judge."},
         {"role": "user", "content": "Score this conversation."}]}
@@ -99,3 +100,10 @@ def test_the_client_is_chosen_by_model_and_needs_its_own_key(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "g")
     assert type(client_for(GROQ_JUDGE_MODEL)) is GroqLLM
     assert type(client_for("gemini-3.8-flash")) is GeminiLLM
+
+
+def test_a_refusal_that_is_not_json_still_says_something_useful():
+    from harness.llm import GeminiError
+    llm, _, _ = client((403, {}, b"error code: 1010"))
+    with pytest.raises(GeminiError, match="HTTP 403 .not JSON: error code: 1010"):
+        llm.complete("s", MSGS)

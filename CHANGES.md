@@ -772,3 +772,36 @@ uv run harness report --suite-id real-dec01b               -> reports/real-dec01
 
 **Not verified:** I could not open the page in a browser from this session. Checked: tags balance, the top-of-page text reads as intended, tests pass.
 
+## First real Groq judge run (Dec 1): scorer v2 on suite real-dec01b
+
+```
+HARNESS_JUDGE_MODEL=openai/gpt-oss-120b uv run harness score --suite-id real-dec01b --scorer-version v2
+    1st try -> 0 scored, 30 x "HTTP 403 (no error details)"
+    after the User-Agent fix -> 29 scored, 1 rejected (b19a6eadf10e: "next_step: must cite at least one turn number", twice)
+uv run harness report --suite-id real-dec01b --scorer-version v2 --out reports/real-dec01b-v2.html
+uv run pytest -q                                           -> 300 passed, 2 deselected
+```
+
+**Fix found by the first call:** Groq answered 403 to Python's default `Python-urllib` User-Agent. The client now sends `User-Agent: harness/0.1`, and a refusal that isn't JSON shows a short snippet instead of "(no error details)".
+
+**Same 29 conversations, same rubric and prompt, two judges** (v1 = `gemini-3.5-flash-lite`, v2 = `openai/gpt-oss-120b`):
+
+| Skill | Same score | Off by 1 | Off by 2+ | v1 mean | v2 mean |
+|---|---|---|---|---|---|
+| Discovery | 28 of 29 | 1 | 0 | 0.97 | 1.00 |
+| Next step | 23 of 29 | 3 | 3 | 2.17 | 1.93 |
+| Accuracy | 25 of 29 | 0 | 4 | 3.00 | 2.62 |
+| Objection handling | 9 of 29 | 11 | 9 | 1.79 | 0.83 |
+
+**What the disagreements show (read from both judges' reasons):**
+1. **Discovery agrees because code decides most of it:** the cap from the gate's record leaves the judge little room.
+2. **Accuracy: a gap in the scorer prompt, and the stricter judge is right about what it was shown.** The agents are given the product pitch (reads invoices, matches POs, routes exceptions, schedules payments). The judge is given only the product facts and told "these are the only true claims". So v2 marked four agents down for repeating the pitch. v1 let it pass.
+3. **Objection handling: the rubric doesn't say what to do when the buyer objects in the last line.** The buyer's decision ends the call, so the agent never gets a turn to answer. v2 scores that 0 ("ignored"); v1 scores it 2. Neither is wrong by the written rubric.
+4. **One conversation was rejected twice** because the judge gave a Next step score with no cited turn. The citation rule did its job; the run stays unscored under v2.
+
+**So:** neither set of scores is the one to trust yet. v2 is from a different model family, which was the goal, but points 2 and 3 are faults in the prompt and rubric, not in either judge. Proposed for scorer v3 (not built; needs Ana's and Neharika's say on the rubric wording): give the judge the product pitch as allowed claims; add a rule that an objection in the buyer's final line, which the agent had no turn to answer, is not scored.
+
+**Not verified:** Groq's free-plan limits. 31 calls ran today with no rate-limit wait.
+
+**One-line explanation:** a second judge did not just give a second opinion; reading where the two disagree found two holes in our own rubric.
+

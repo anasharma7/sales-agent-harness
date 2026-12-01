@@ -265,7 +265,9 @@ def _error_text(body: bytes) -> str:
         err = json.loads(body).get("error", {})
         return f"{err.get('code', '')}: {err.get('message', '')}".strip(": ")[:300]
     except (ValueError, AttributeError):
-        return "(no error details)"
+        # Not JSON (e.g. a proxy's HTML or plain-text refusal): show a short, flat snippet.
+        snippet = " ".join(body.decode("utf-8", "replace").split())[:120]
+        return f"(not JSON: {snippet})" if snippet else "(no error details)"
 
 
 class GeminiLLM:
@@ -434,7 +436,10 @@ class GroqLLM(GeminiLLM):
         return cls(model, key, **kwargs)
 
     def headers(self) -> dict[str, str]:
-        return {"Content-Type": "application/json", "Authorization": f"Bearer {self._api_key}"}
+        # Groq sits behind a filter that answers 403 to Python's default
+        # "Python-urllib" User-Agent (seen on the first real call, Dec 1), so name ourselves.
+        return {"Content-Type": "application/json", "Authorization": f"Bearer {self._api_key}",
+                "User-Agent": "harness/0.1"}
 
     def request_body(self, system: str, messages: Sequence[Message]) -> dict:
         if not messages:

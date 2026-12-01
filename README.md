@@ -38,6 +38,8 @@ Personas: `dana_reyes_cfo`, `marcus_lee_vp_finops`, `jordan_kim_ap_manager`. Age
 
 **`--offline-judges`** is the fallback for when the judge model is overloaded: the agent and buyer are still real, but the reveal gate is the keyword rule and the leak check is phrases only, so no judge model is called. The run records no judge model. Never mix such runs into a suite that used a judge.
 
+**Progress lines.** A real run prints one line per model call to stderr while it runs (`turn  2 · reveal gate ... 20.0s, 240 tokens, earned budget_frozen_q3`): timings, tokens and fact ids, never what was said. `--quiet` turns them off. The transcript and summary still print to stdout at the end.
+
 **Fake mode** replays a hand-written conversation through the real runner, reveal gate and leak check. It proves the plumbing works, not how good an agent is: the lines are fixed whichever `--agent` you pick. Each buyer reveals a fact only right after the agent's question earned it.
 
 ## How a conversation runs

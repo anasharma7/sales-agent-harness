@@ -456,3 +456,54 @@ The three stopped runs were cut off by the time limit of the tool that launched 
 5. **A run prints nothing until it ends,** so a slow judge looks like a hang. Progress lines without conversation text belong in the logging work (requirement 8).
 
 **Open decision for Ana and Neharika:** `gemini-3.8-flash` is still overloaded. The agreed fallback is `HARNESS_JUDGE_MODEL=gemini-3.6-flash` in `.env`. It was used above for single calls only; `.env` was not changed.
+
+## Stage 15: Progress lines during a run (2026-12-01)
+
+**Why now:** finding 5 of the first live runs. A run printed nothing until it ended, so a slow judge looked like a hang, and three judged runs were cut off with nothing to show where they were. This comes first because every later live check depends on being able to watch a run.
+
+**Decisions (Ana said yes to the recommendations in the plan):**
+
+| Topic | Decision | Rejected alternative |
+|---|---|---|
+| How the runner reports | An optional `on_event` listener passed to `run_conversation()` | `print()` inside the runner (a library shouldn't print; tests and a future report job need the data, not text) |
+| What an event holds | Ids, counts and timings only. `Progress` has no field for a line | Passing the `Turn` (it holds the text, so one careless print would leak it into output or logs) |
+| When events fire | At the start and at the end of every call that goes through the timeout and retry | Only at the end (a call that's waiting 4 minutes on quota would still show nothing) |
+| Where it prints | stderr, real runs only, `--quiet` to turn it off | stdout (it would mix into the transcript and break anything that parses it) |
+
+**What:**
+- `models.py`: `Step` (agent, gate, buyer, leak_check), `Phase` (start, done, failed) and `Progress`.
+- `runner.py`: `on_event`; a small inner `call()` that wraps `call_with_retry` and reports the start and any failure; each step reports its own DONE with what matters for it (tokens and wait for agent and buyer; earned fact ids for the gate; decision for the buyer; leaked fact id for the leak check). Judge steps read their tokens from the judge meter, per step.
+- `cli.py`: `format_progress()`, `print_progress()`, `--quiet`.
+- `tests/test_progress.py`: 22 tests.
+
+**Why:**
+- **A listener is a callback,** like passing a `Consumer<Progress>` in Java or an event handler in JavaScript. `Callable[[Progress], None]` is Python's type for "a function that takes a Progress and returns nothing". The default is `None`, so every existing caller is unchanged.
+- **The listener can't hurt the run.** `emit()` catches anything the listener raises. A broken printer must not turn a good conversation into a failed one.
+- **START has no newline.** The line stays open while the call runs, and the result is written onto the same line when it ends. `flush()` forces it onto the screen at once; without it, output can sit in a buffer until the program exits.
+- **Three token states, kept apart.** A number is what the provider reported. "tokens unknown" means a model was called but didn't report. "no model call" (0) means the step used no model: the keyword gate, or a leak a phrase caught before the judge was asked. Nothing is estimated.
+- **The phrase-only leak check reports no step of its own,** because it makes no call. A leak it catches shows on the buyer's line.
+- **This is the first piece of requirement 8** (logs hold no conversation text). The structured log, when it's built, can subscribe to the same events.
+
+**Known limits:**
+- If a call fails once and the retry works, the line shows the total time and "retried", not each attempt.
+- Progress shows that a call is waiting, not why. A rate-limit wait is only known once the call returns ("waited 12s on rate limits").
+- A run still prints its transcript only at the end. That's deliberate: the transcript is the result; progress is the heartbeat.
+
+**How verified:**
+```
+uv run pytest -q   (run 3 times)            -> 216 passed, 2 deselected (22 new)
+uv run harness run --fake --no-save         -> unchanged 6-turn Dana run, follow_up, no progress lines
+uv run harness run --offline-judges --max-turns 4 --no-save      (live, Dec 1; stderr shown)
+    Calling Gemini one call at a time; rate limits can make this take minutes...
+      turn  1 · agent ... 0.8s, 197 tokens
+      turn  2 · reveal gate ... 0.0s, no model call
+      turn  2 · buyer ... 3.7s, 357 tokens
+      turn  3 · agent ... 0.9s, 252 tokens
+      turn  4 · reveal gate ... 0.0s, no model call, earned budget_frozen_q3
+      turn  4 · buyer ... 1.2s, 421 tokens
+```
+**Not verified:** a run with the judge model. Progress for judge steps is tested with mocked models only. The next live check is `harness run` in Ana's own terminal (no tool time limit), with `HARNESS_JUDGE_MODEL=gemini-3.6-flash` if 3.8 is still overloaded.
+
+Key new tests: every call reports a start and an end, in order; the gate's event names what was earned and the buyer's names the decision; `Progress` has no text field and no line appears in any event or printed line; a failed call reports its error kind; a retry shows as 2 attempts; a listener that raises doesn't change the run; agent and buyer events carry real tokens and waits, and unreported tokens stay unknown; judge steps carry the judge's tokens; the keyword gate reports 0 tokens; a leak is reported by fact id; the CLI prints progress to stderr only, `--quiet` and `--fake` print none.
+
+**Explain it in one line:** "While a run is going, the runner reports each model call as it starts and ends, with timings, tokens and fact ids but never what was said, so a slow judge is visible as a waiting line instead of looking like a hang."

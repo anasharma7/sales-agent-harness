@@ -18,7 +18,7 @@ from harness.gate import KeywordGate, LLMRevealGate
 from harness.leak import LLMLeakJudge
 from harness.llm import (AGENT_BUYER_MODEL, GEMINI_RUNNER_TIMEOUT_S, GeminiLLM, LLMClient,
                          MeteredLLM, MissingKeyError)
-from harness.models import RunStatus, Speaker, Transcript
+from harness.models import Phase, Progress, RunStatus, Speaker, Step, Transcript
 from harness.personas import Persona, load_personas, load_scenario
 from harness.pricing import PRICES_RETRIEVED, cost_usd, total_cost_usd
 from harness.runner import DEFAULT_MAX_TURNS, DEFAULT_TIMEOUT_S, run_conversation
@@ -51,6 +51,8 @@ def build_parser() -> argparse.ArgumentParser:
                           f"--fake, {GEMINI_RUNNER_TIMEOUT_S:.0f} for real runs)")
     run.add_argument("--leaky", action="store_true",
                      help="fake buyer blurts a fact nobody asked about on turn 2, to show the leak check")
+    run.add_argument("--quiet", action="store_true",
+                     help="real runs: don't print a progress line per model call")
     run.add_argument("--no-save", action="store_true", help="don't save the run to the database")
     _add_db_arg(run)
 
@@ -131,6 +133,42 @@ def format_summary(t: Transcript, on: date | None = None) -> str:
     return "\n".join(f"{label + ':':<11} {value}" for label, value in rows)
 
 
+STEP_LABELS = {Step.AGENT: "agent", Step.GATE: "reveal gate",
+               Step.BUYER: "buyer", Step.LEAK_CHECK: "leak check"}
+
+
+def format_progress(e: Progress) -> str:
+    """One progress report as text: ids, counts and timings, never what was said.
+
+    A START has no newline, so the result of the call lands on the same line:
+        turn  2 · reveal gate ... 20.0s, 240 tokens, earned budget_frozen_q3
+    """
+    if e.phase is Phase.START:
+        return f"  turn {e.turn:>2} · {STEP_LABELS[e.step]} ..."
+    if e.phase is Phase.FAILED:
+        return f" FAILED ({e.error_kind}) after {e.seconds:.1f}s\n"
+    parts = [f"{e.seconds:.1f}s",
+             "tokens unknown" if e.tokens is None else
+             "no model call" if e.tokens == 0 else f"{e.tokens} tokens"]
+    if e.wait_s >= 1:
+        parts.append(f"waited {e.wait_s:.0f}s on rate limits")
+    if e.attempts and e.attempts > 1:
+        parts.append("retried")
+    if e.earned:
+        parts.append(f"earned {', '.join(e.earned)}")
+    if e.decision:
+        parts.append(f"decision {e.decision}")
+    if e.leak_fact:
+        parts.append(f"LEAK {e.leak_fact}")
+    return " " + ", ".join(parts) + "\n"
+
+
+def print_progress(e: Progress) -> None:
+    """Progress goes to stderr, so stdout stays the transcript and summary only."""
+    sys.stderr.write(format_progress(e))
+    sys.stderr.flush()   # show it now: the point is to see a slow call while it's running
+
+
 def real_llms(offline_judges: bool) -> tuple[LLMClient, LLMClient, MeteredLLM | None]:
     """(agent_llm, buyer_llm, judge_llm) for a real run. The judge is None with
     --offline-judges. The judge model is read once here, from the setting.
@@ -194,7 +232,9 @@ def cmd_run(args: argparse.Namespace) -> int:
               file=sys.stderr, flush=True)
 
     t = run_conversation(agent, buyer, max_turns=args.max_turns, call_timeout_s=timeout_s,
-                         gate=gate, leak_judge=leak_judge)
+                         gate=gate, leak_judge=leak_judge,
+                         # Fake runs finish instantly, so only real runs report progress.
+                         on_event=None if args.fake or args.quiet else print_progress)
 
     print(f"Run:       {t.run_id}\n")
     print(format_transcript(t, persona))

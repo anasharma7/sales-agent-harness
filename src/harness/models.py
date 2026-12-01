@@ -89,6 +89,41 @@ class JudgeUsage:
     wait_s: float              # part of latency_s spent waiting out rate limits
 
 
+class Step(StrEnum):
+    """The model calls a run makes, in the order they happen within a turn."""
+    AGENT = "agent"
+    GATE = "gate"              # reveal gate, before each buyer line
+    BUYER = "buyer"
+    LEAK_CHECK = "leak_check"  # only when a leak judge model is used
+
+
+class Phase(StrEnum):
+    START = "start"
+    DONE = "done"
+    FAILED = "failed"          # the call failed on every attempt; the run ends here
+
+
+@dataclass(frozen=True)
+class Progress:
+    """One progress report from a running conversation: a call started or ended.
+
+    Ids, counts and timings only. There is deliberately no field for a line of
+    the conversation, so progress is safe to print and to log.
+    """
+    run_id: str
+    turn: int
+    step: Step
+    phase: Phase
+    seconds: float | None = None       # how long the call took (DONE and FAILED)
+    attempts: int | None = None        # 2 = the first try failed and the retry worked (DONE)
+    tokens: int | None = None          # in + out + thinking; None = not reported, never estimated
+    wait_s: float = 0.0                # part of `seconds` spent waiting out rate limits
+    earned: tuple[str, ...] = ()       # GATE: fact ids the agent's line unlocked
+    decision: Outcome | None = None    # BUYER: the decision that ends the run, if any
+    leak_fact: str | None = None       # LEAK_CHECK (or BUYER, phrase check): the locked fact spoken
+    error_kind: ErrorKind | None = None  # FAILED
+
+
 @dataclass(frozen=True)
 class Turn:
     """One line in the conversation. Odd n = agent, even n = buyer."""

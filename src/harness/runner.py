@@ -21,7 +21,8 @@ from harness.buyer import Buyer
 from harness.gate import KeywordGate, RevealGate
 from harness.leak import LeakJudge, check_leak
 from harness.llm import BadOutputError, MeteredLLM
-from harness.models import ErrorKind, Leak, Outcome, RunStatus, Speaker, Transcript, Turn
+from harness.models import (ErrorKind, Leak, Outcome, Phase, Progress, RunStatus, Speaker, Step,
+                            Transcript, Turn)
 
 T = TypeVar("T")
 
@@ -106,6 +107,11 @@ def _judge_meter_of(*judges: object) -> MeteredLLM | None:
     return next(iter(meters.values()), None)
 
 
+def _total(*counts: int | None) -> int | None:
+    """Sum of token counts; unknown if any count is unknown (never estimated)."""
+    return None if None in counts else sum(counts)
+
+
 def run_conversation(
     agent: Agent,
     buyer: Buyer,
@@ -116,6 +122,7 @@ def run_conversation(
     run_id: str | None = None,
     leak_judge: LeakJudge | None = None,
     gate: RevealGate | None = None,
+    on_event: Callable[[Progress], None] | None = None,
 ) -> Transcript:
     """Run one conversation.
 
@@ -123,6 +130,9 @@ def run_conversation(
     deterministic); pass LLMRevealGate for real runs.
     leak_judge: optional; the phrase leak check is always on, the judge also
     catches paraphrases (one extra model call per buyer line).
+    on_event: optional listener, called when each model call starts and ends
+    (ids, counts and timings only, never conversation text). It lets a caller
+    show progress during a slow run; an error inside it never affects the run.
     """
     gate = gate or KeywordGate()
     judge_model = _judge_model_of(gate, leak_judge)   # raises before the run if they disagree
@@ -136,6 +146,37 @@ def run_conversation(
     started = time.perf_counter()
     turns: list[Turn] = []
     unlocked: set[str] = set()   # grows only: once earned, a fact stays unlocked
+
+    def emit(n: int, step: Step, phase: Phase, **fields) -> None:
+        if on_event is None:
+            return
+        try:
+            on_event(Progress(run_id, n, step, phase, **fields))
+        except Exception:
+            pass   # a broken progress printer must never break or change a run
+
+    def call(n: int, step: Step, fn: Callable[[], T]) -> tuple[T, int, float]:
+        """call_with_retry plus progress: reports the start, and the failure if it
+        fails. Returns (result, attempts, seconds); the caller reports DONE, because
+        what's worth saying about a finished call differs per step."""
+        emit(n, step, Phase.START)
+        t0 = time.perf_counter()
+        try:
+            result, attempts = call_with_retry(fn, timeout_s=call_timeout_s, retries=retries)
+        except CallFailed as f:
+            emit(n, step, Phase.FAILED, seconds=time.perf_counter() - t0, error_kind=f.kind)
+            raise
+        return result, attempts, time.perf_counter() - t0
+
+    def judge_cost(mark: int) -> dict:
+        """Tokens and rate-limit wait of the judge calls made since `mark`.
+        0 tokens = no model was called (keyword gate, or a phrase caught the leak)."""
+        if meter is None:
+            # No judge model at all: 0 tokens. A judge model without a meter: unknown.
+            return {"tokens": 0} if judge_model is None else {}
+        u = meter.usage_since(mark)
+        return {"tokens": _total(u.input_tokens, u.output_tokens, u.thought_tokens),
+                "wait_s": u.wait_s}
 
     def finish(status: RunStatus, outcome: Outcome | None, **error) -> Transcript:
         return Transcript(
@@ -159,11 +200,13 @@ def run_conversation(
 
             if n % 2 == 1:  # ---- agent turn ----
                 try:
-                    (text, response), attempts = call_with_retry(
-                        lambda: agent.respond(history),
-                        timeout_s=call_timeout_s, retries=retries)
+                    (text, response), attempts, secs = call(
+                        n, Step.AGENT, lambda: agent.respond(history))
                 except CallFailed as f:
                     return fail(Speaker.AGENT, n, f.kind, f.detail)
+                emit(n, Step.AGENT, Phase.DONE, seconds=secs, attempts=attempts,
+                     tokens=_total(response.input_tokens, response.output_tokens,
+                                   response.thought_tokens), wait_s=response.wait_s)
                 turns.append(Turn(n, Speaker.AGENT, text, response.latency_s,
                                   response.input_tokens, response.output_tokens, attempts,
                                   thought_tokens=response.thought_tokens, model=response.model))
@@ -173,13 +216,16 @@ def run_conversation(
                 locked = [f for f in buyer.persona.agenda_facts if f.id not in unlocked]
                 if locked:
                     agent_line = turns[-1].text
+                    mark = meter.mark() if meter else 0
                     try:
-                        earned, _ = call_with_retry(
-                            lambda: gate.unlocked_by(agent_line, locked),
-                            timeout_s=call_timeout_s, retries=retries)
+                        earned, attempts, secs = call(
+                            n, Step.GATE, lambda: gate.unlocked_by(agent_line, locked))
                     except CallFailed as f:
                         # The gate is part of the harness, so its failure isn't the buyer's.
                         return fail(None, n, f.kind, f"reveal gate: {f.detail}"[:200])
+                    emit(n, Step.GATE, Phase.DONE, seconds=secs, attempts=attempts,
+                         earned=tuple(f.id for f in locked if f.id in earned),
+                         **judge_cost(mark))
                     if earned:
                         unlocked |= earned
                         # Record it on the agent turn that earned it (Turn is read-only,
@@ -190,11 +236,13 @@ def run_conversation(
 
                 now_unlocked = frozenset(unlocked)
                 try:
-                    (reply, response), attempts = call_with_retry(
-                        lambda: buyer.respond(history, now_unlocked),
-                        timeout_s=call_timeout_s, retries=retries)
+                    (reply, response), attempts, secs = call(
+                        n, Step.BUYER, lambda: buyer.respond(history, now_unlocked))
                 except CallFailed as f:
                     return fail(Speaker.BUYER, n, f.kind, f.detail)
+                buyer_done = dict(seconds=secs, attempts=attempts, wait_s=response.wait_s,
+                                  tokens=_total(response.input_tokens, response.output_tokens,
+                                                response.thought_tokens))
                 turns.append(Turn(n, Speaker.BUYER, reply.say, response.latency_s,
                                   response.input_tokens, response.output_tokens, attempts,
                                   thought_tokens=response.thought_tokens, model=response.model))
@@ -204,14 +252,21 @@ def run_conversation(
                 say = reply.say
                 if leak_judge is None:   # phrases only: instant, no model call
                     leak = check_leak(say, buyer.persona, now_unlocked, n)
+                    emit(n, Step.BUYER, Phase.DONE, **buyer_done,
+                         leak_fact=leak.fact_id if leak else None,
+                         decision=None if leak else reply.decision)
                 else:
+                    emit(n, Step.BUYER, Phase.DONE, **buyer_done, decision=reply.decision)
+                    mark = meter.mark() if meter else 0
                     try:
-                        leak, _ = call_with_retry(
-                            lambda: check_leak(say, buyer.persona, now_unlocked, n, leak_judge),
-                            timeout_s=call_timeout_s, retries=retries)
+                        leak, attempts, secs = call(
+                            n, Step.LEAK_CHECK,
+                            lambda: check_leak(say, buyer.persona, now_unlocked, n, leak_judge))
                     except CallFailed as f:
                         # The judge is part of the harness, so its failure isn't the buyer's.
                         return fail(None, n, f.kind, f"leak check: {f.detail}"[:200])
+                    emit(n, Step.LEAK_CHECK, Phase.DONE, seconds=secs, attempts=attempts,
+                         leak_fact=leak.fact_id if leak else None, **judge_cost(mark))
                 if leak is not None:
                     return leaked(leak)
                 if reply.decision is not None:

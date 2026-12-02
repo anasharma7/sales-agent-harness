@@ -912,3 +912,25 @@ sample: 3 or 4 conversations per agent-buyer pair; 12 of the 15 where v1 and v3 
 **Caution on the numbers:** with 20 conversations, kappa is rough. Read the counts first, and treat kappa as a direction, not a result.
 
 **One-line explanation:** two people score the same 20 calls without seeing the judge, and one command says where the judge and the people part ways.
+
+## Stage 25 (Dec 2): a one-screen map of the trial work, for Sumanta
+
+**Why:** Ana presents to the CEO on her laptop and needs one screen that shows what she is doing and what is built, since the harness itself has no front end. Her choices: a mind map, a dark heads-up-display look in nSpire's cobalt and teal, the whole trial at the center (not only the harness), and the real results as the lead.
+
+**What:** `showcase/trial-map.html`, one static file. A hub (Ana, FDE trial), six branches (the harness, proof of work, the position, earlier work, team and customers, what's next) and their parts. Selecting a node fills the readout panel on the right; arrow keys or Back/Next step through in presenting order. It opens on "Real results" with the two agents' average scores per skill against the pass bar. Colour carries status: teal is built and checked, amber is in progress, dashed is not built.
+
+**Honesty rules kept:** every number is from the repo or suite `real-dec01b` (scorer v3). The parts outside the repo (events, earlier Theo testing) are stated in general terms only, because there are no specifics on record. "What's next" lists what is not built.
+
+**Also this day, outside the stages:** `docs/memo.md` (the position memo), `docs/progress-update.md` and its one-page PDF.
+
+**Rejected:** generating the map from the database (the content is a narrative about the work, not suite data, and the page changes rarely); a full sci-fi palette (it should still read as nSpire's).
+
+```
+uv run pytest -q    -> 319 passed, 2 deselected
+```
+
+**Checked in a browser (Dec 2):** at 1440 x 860, served locally. The map, the selected-node panel and the score bars rendered; no console errors.
+
+**Not checked:** phone width; stepping through every node; the page after publishing.
+
+**One-line explanation:** the same facts as the progress update, laid out as a map you can click through while you talk.

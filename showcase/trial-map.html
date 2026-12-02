@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ana's Trial Map</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* Layout: one screen. A radial map on the left (hub, six branches, their parts), a readout
+   panel on the right that shows the selected node. Single dark theme by choice: a heads-up
+   display lit in nSpire's cobalt and teal. Amber marks anything not finished. */
+:root{color-scheme:dark;
+--bg:#070B14;--panel:#0C1320;--panel-2:#111B2D;--line:#1D2A44;--line-2:#2A3B5E;
+--text:#E6EDF7;--text-2:#93A4C0;--text-3:#5F7092;
+--cobalt:#2383E2;--cobalt-hi:#5CB0FF;--teal:#0D9488;--teal-hi:#2DD4BF;--amber:#F5A524;
+--display:"Chakra Petch","Avenir Next Condensed",system-ui,sans-serif;
+--body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+--mono:"IBM Plex Mono",ui-monospace,Menlo,monospace}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--text);font:400 15px/1.55 var(--body);
+display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;
+background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);
+background-size:44px 44px;opacity:.35;
+-webkit-mask-image:radial-gradient(ellipse at 40% 50%,#000 20%,transparent 75%);
+mask-image:radial-gradient(ellipse at 40% 50%,#000 20%,transparent 75%)}
+#dust{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+header,main,footer{position:relative}
+header{display:flex;flex-wrap:wrap;gap:8px 28px;align-items:center;padding:12px 20px;
+border-bottom:1px solid var(--line)}
+.brand{font:600 15px/1.2 var(--display);letter-spacing:.14em;text-transform:uppercase}
+.brand b{color:var(--cobalt-hi);font-weight:600}
+.readouts{display:flex;flex-wrap:wrap;gap:6px 22px;margin-left:auto;font:400 12px/1.3 var(--mono);color:var(--text-2)}
+.readouts b{color:var(--teal-hi);font-weight:500;font-variant-numeric:tabular-nums}
+main{display:grid;grid-template-columns:minmax(0,1fr) 390px;min-height:0}
+.map{position:relative;min-width:0;min-height:0;padding:6px}
+svg{width:100%;height:100%;display:block}
+.link{fill:none;stroke:var(--line-2);stroke-width:1.2}
+.link.on{stroke:var(--cobalt-hi);stroke-width:1.8;filter:drop-shadow(0 0 5px var(--cobalt))}
+.pulse{fill:var(--cobalt-hi)}
+.ring{fill:none;stroke:var(--cobalt);stroke-width:1;opacity:.55;transform-origin:700px 430px}
+.ring.a{stroke-dasharray:3 9;animation:spin 46s linear infinite}
+.ring.b{stroke:var(--teal);stroke-dasharray:60 18 8 18;animation:spin 30s linear infinite reverse}
+.ring.c{stroke-dasharray:1 5;opacity:.35;animation:spin 80s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.node{cursor:pointer;outline:none}
+.node .dot{fill:var(--panel-2);stroke:var(--cobalt);stroke-width:1.5}
+.node.done .dot{stroke:var(--teal-hi)}
+.node.doing .dot{stroke:var(--amber)}
+.node.todo .dot{stroke:var(--text-3);stroke-dasharray:3 3}
+.node .core{fill:var(--cobalt-hi)}
+.node.done .core{fill:var(--teal-hi)}
+.node.doing .core{fill:var(--amber)}
+.node.todo .core{fill:var(--text-3)}
+.node text{fill:var(--text-2);font:400 15px/1 var(--body)}
+.node.branch text{fill:var(--text);font:600 17px/1 var(--display);letter-spacing:.06em;text-transform:uppercase}
+.node.hub text{fill:var(--text);font:600 17px/1 var(--display);letter-spacing:.1em;text-transform:uppercase}
+.node.hub .sub{fill:var(--text-2);font:400 11px/1 var(--mono);letter-spacing:.08em}
+.node:hover text,.node.sel text{fill:#FFFFFF}
+.node.sel .dot{stroke-width:2.5;filter:drop-shadow(0 0 8px var(--cobalt-hi))}
+.node.done.sel .dot{filter:drop-shadow(0 0 8px var(--teal-hi))}
+.node.doing.sel .dot{filter:drop-shadow(0 0 8px var(--amber))}
+.node:focus-visible .dot{stroke:#FFFFFF;stroke-width:3}
+.halo{fill:none;stroke:var(--cobalt-hi);stroke-width:1;opacity:0}
+.node.sel .halo{opacity:.7;animation:ping 2.2s ease-out infinite}
+@keyframes ping{from{transform:scale(1);opacity:.7}to{transform:scale(2.1);opacity:0}}
+.halo{transform-box:fill-box;transform-origin:center}
+aside{border-left:1px solid var(--line);background:linear-gradient(180deg,var(--panel),var(--bg));
+padding:22px 22px 18px;overflow:auto;min-height:0;position:relative}
+aside::before,aside::after{content:"";position:absolute;width:16px;height:16px;border:1px solid var(--cobalt-hi);opacity:.7}
+aside::before{top:10px;left:10px;border-right:0;border-bottom:0}
+aside::after{top:10px;right:10px;border-left:0;border-bottom:0}
+.path{font:400 11px/1.4 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--text-3)}
+h1{font:600 24px/1.2 var(--display);letter-spacing:.03em;margin:8px 0 10px;text-wrap:balance}
+.chip{display:inline-block;font:500 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;
+padding:5px 9px;border-radius:3px;border:1px solid var(--cobalt);color:var(--cobalt-hi)}
+.chip.done{border-color:var(--teal);color:var(--teal-hi)}
+.chip.doing{border-color:var(--amber);color:var(--amber)}
+.chip.todo{border-color:var(--text-3);color:var(--text-2)}
+.lede{color:var(--text);margin:14px 0 12px;max-width:44ch}
+ul.points{margin:0;padding:0;list-style:none;display:grid;gap:9px}
+ul.points li{padding-left:16px;position:relative;color:var(--text-2);max-width:46ch}
+ul.points li::before{content:"";position:absolute;left:0;top:.62em;width:7px;height:1px;background:var(--cobalt-hi)}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:16px 0 4px}
+.stat{border:1px solid var(--line-2);border-radius:4px;padding:10px 12px;background:var(--panel-2)}
+.stat b{display:block;font:600 24px/1.1 var(--display);color:var(--teal-hi);font-variant-numeric:tabular-nums}
+.stat span{font:400 11px/1.35 var(--mono);color:var(--text-2);letter-spacing:.04em}
+.bars{margin:16px 0 4px;display:grid;gap:12px}
+.bars .legend{display:flex;gap:16px;font:400 11px/1.3 var(--mono);color:var(--text-2)}
+.sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.skill .name{display:flex;justify-content:space-between;font-size:13px;color:var(--text)}
+.skill .name span{font:400 12px/1.4 var(--mono);color:var(--text-2);font-variant-numeric:tabular-nums}
+.track{position:relative;height:8px;background:var(--panel-2);border:1px solid var(--line-2);border-radius:2px;margin-top:5px}
+.track i{position:absolute;left:0;top:0;bottom:0;border-radius:1px}
+.track i.one{background:var(--text-3)}
+.track i.two{background:var(--teal-hi);box-shadow:0 0 8px var(--teal)}
+.track .bar{position:absolute;left:66.67%;top:-4px;bottom:-4px;width:1px;background:var(--amber)}
+.bars .note{font:400 11px/1.4 var(--mono);color:var(--text-2)}
+.links{display:grid;gap:8px;margin-top:16px}
+.links a{color:var(--cobalt-hi);text-decoration:none;border:1px solid var(--line-2);border-radius:4px;
+padding:9px 12px;font-size:14px;background:var(--panel-2)}
+.links a:hover{border-color:var(--cobalt-hi)}
+.links a:focus-visible,button:focus-visible{outline:2px solid var(--cobalt-hi);outline-offset:2px}
+.step{display:flex;gap:8px;margin-top:20px}
+button{font:500 12px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--text);
+background:var(--panel-2);border:1px solid var(--line-2);border-radius:4px;padding:10px 14px;cursor:pointer}
+button:hover{border-color:var(--cobalt-hi)}
+#body{animation:in .28s ease-out}
+@keyframes in{from{opacity:.25;transform:translateY(5px)}to{opacity:1;transform:none}}
+footer{display:flex;flex-wrap:wrap;gap:6px 22px;align-items:center;padding:9px 20px;border-top:1px solid var(--line);
+font:400 11px/1.4 var(--mono);color:var(--text-2);letter-spacing:.04em}
+footer .k{display:inline-block;width:9px;height:9px;border-radius:50%;border:1.5px solid;margin-right:6px;vertical-align:-1px}
+footer .hint{margin-left:auto;color:var(--text-3)}
+@media (max-width:900px){body{overflow:auto;grid-template-rows:auto auto auto}
+main{grid-template-columns:minmax(0,1fr)}.map{height:70vw;min-height:320px}
+aside{border-left:0;border-top:1px solid var(--line)}.readouts{margin-left:0}footer .hint{margin-left:0}}
+@media (prefers-reduced-motion:reduce){.ring,.halo,#body{animation:none!important}.pulse{display:none}}
+</style></head><body>
+<canvas id="dust" aria-hidden="true"></canvas>
+
+<header>
+  <div class="brand"><b>nSpire</b> &middot; FDE trial &middot; Ana Sharma</div>
+  <div class="readouts" id="readouts"></div>
+</header>
+
+<main>
+  <div class="map"><svg id="map" viewBox="0 0 1400 860" role="group" aria-label="Map of the trial work"></svg></div>
+  <aside aria-live="polite"><div id="body"></div>
+    <div class="step"><button id="prev">&larr; Back</button><button id="next">Next &rarr;</button></div>
+  </aside>
+</main>
+
+<footer>
+  <span><span class="k" style="border-color:var(--teal-hi)"></span>Built and checked</span>
+  <span><span class="k" style="border-color:var(--amber)"></span>In progress</span>
+  <span><span class="k" style="border-color:var(--text-3);border-style:dashed"></span>Not built yet</span>
+  <span class="hint">Select any node &middot; arrow keys step through &middot; all data is made up, no customer data</span>
+</footer>
+
+<script>
+// Every number here comes from the repo or the saved suite real-dec01b (scorer v3), Dec 2, 2026.
+const REPORT = "https://claude.ai/artifact/HvzdiyoaBcr7VJjqGT3FA1";
+const SHOWCASE = "https://claude.ai/artifact/9FhdwXvowL4bLuUFwjX4kT";
+const SKILLS = [["Discovery", 0.2, 1.9], ["Objection handling", 1.0, 1.9], ["Next step", 1.8, 2.1], ["Accuracy", 3.0, 3.0]];
+
+const HUB = {id: "hub", label: "Ana Sharma", sub: "FDE TRIAL", status: "doing", chip: "Trial in progress",
+  title: "What I'm doing at nSpire",
+  lede: "I built a working tool that tests an AI sales agent against practice buyers and reports whether it is ready to talk to customers.",
+  points: ["It works today, on 30 real conversations, with the exact lines behind every score.",
+           "Around it: a position on what nSpire should become, earlier prototypes, and time with the team and customers in San Francisco.",
+           "Teal nodes are built and checked. Amber is in progress. Dashed is not built yet."]};
+
+const BRANCHES = [
+ {id: "harness", label: "The harness", status: "done", chip: "Working",
+  title: "Sales agent readiness harness",
+  lede: "Put an AI sales agent in front of practice buyers before it meets a real one, the way a sales manager tests a new rep.",
+  points: ["Runs with one command.", "Code keeps the rules: whose turn it is, what a buyer may reveal, and whether a score has evidence.",
+           "Built Nov 29 to Dec 2."],
+  links: [["Open the click-through showcase", SHOWCASE], ["Open the readiness report", REPORT]],
+  kids: [
+   {id: "results", label: "Real results", status: "done", chip: "30 real conversations",
+    title: "It tells a better agent from a worse one",
+    lede: "Two agents, three buyers, five calls each. Neither agent is ready yet, and the report says so.",
+    bars: true,
+    stats: [["17 min", "whole suite, scoring included"], ["$0.085", "at paid prices; $0 actually spent"]]},
+   {id: "buyers", label: "Practice buyers", status: "done", chip: "3 buyers",
+    title: "Three buyers with something to hide",
+    lede: "Dana Reyes, CFO. Marcus Lee, VP Finance Ops. Jordan Kim, AP Manager. All at a made-up company, Northbeam Freight.",
+    points: ["Each holds two hidden facts, such as a frozen budget or no authority to sign.",
+             "A buyer shares a fact only after the agent asks a question that earns it.",
+             "Until then the buyer has never been told the fact, so it cannot let it slip."]},
+   {id: "agents", label: "Two agents", status: "done", chip: "Compared head to head",
+    title: "Two agents, one difference",
+    lede: "One pitches first. One asks about the buyer's situation first. Same model underneath.",
+    points: ["Any agent can be plugged in as a prompt and a model.",
+             "Agents see only the buyer's public name, role and company."]},
+   {id: "runner", label: "Rules in code", status: "done", chip: "Code, not AI",
+    title: "The agent can't talk its way to a good score",
+    lede: "Code runs the call. The models only speak.",
+    points: ["Turn order, a 16-line limit and the ending are decided by code.",
+             "A timeout, a bad reply or a failure ends the call cleanly and is recorded, never hidden.",
+             "The outcome comes from the buyer's decision, never from what the agent claims."]},
+   {id: "scoring", label: "Scoring", status: "done", chip: "4 skills, 0 to 3",
+    title: "Every score points at the lines behind it",
+    lede: "Discovery, Objection handling, Next step, Accuracy. Each has written descriptions of a 0, 1, 2 and 3.",
+    points: ["The judge must cite turn numbers. Code rejects a score that cites a turn that doesn't exist.",
+             "The judge comes from a different model family than the agents.",
+             "Where the record contradicts the judge, code overrules it."]},
+   {id: "trust", label: "Trust checks", status: "doing", chip: "People check: Thu Dec 3",
+    title: "It caught its own mistakes",
+    lede: "A test you can't trust is worth nothing, so the harness tests itself too.",
+    points: ["A buyer gave away a secret in 6 of 7 calls. Those calls were thrown out and the buyer was fixed.",
+             "Two judges agreed on Objection handling in only 15 of 30 calls. That exposed two gaps in my rubric, both fixed.",
+             "Next: Neharika and I score 20 calls blind and compare with the judge. The sheet and the comparison are built."]},
+   {id: "views", label: "Report + showcase", status: "done", chip: "Open them",
+    title: "Two ways to see it",
+    lede: "A report for whoever checks the evaluation, and a click-through page for a first-time viewer.",
+    points: ["The report gives pass or fail per agent and skill, with the turns behind each score.",
+             "The showcase replays a real call turn by turn, then shows the scores and the verdict."],
+    links: [["Open the click-through showcase", SHOWCASE], ["Open the readiness report", REPORT]]}]},
+
+ {id: "proof", label: "Proof of work", status: "done", chip: "Nov 29 to Dec 2",
+  title: "Four days, all on the record",
+  lede: "Everything is in the private repo anasharma7/sales-agent-harness, on main.",
+  stats: [["39", "commits in four days"], ["319", "automated tests pass"], ["25", "stages logged"], ["$0", "spent on model calls"]],
+  kids: [
+   {id: "commits", label: "39 commits", status: "done", chip: "On main",
+    title: "39 commits in four days",
+    lede: "9 on Nov 29, 8 on Nov 30, 15 on Dec 1, 7 on Dec 2.",
+    points: ["About 4,000 lines of code and 3,300 lines of tests.", "Each commit is one small, working step."]},
+   {id: "tests", label: "319 tests", status: "done", chip: "All pass",
+    title: "319 automated tests, no model calls",
+    lede: "The tests run offline in about four seconds, with every model call replaced by a script.",
+    points: ["The same result every run.", "A fresh clone works with three commands."]},
+   {id: "log", label: "Decision log", status: "done", chip: "CHANGES.md",
+    title: "Every decision is written down",
+    lede: "For each of 25 stages: what I built, why, what I rejected, and the real test output.",
+    points: ["It doubles as the script for the code walkthrough."]}]},
+
+ {id: "memo", label: "The position", status: "done", chip: "Memo written",
+  title: "nSpire should be the test AI sales agents pass first",
+  lede: "When a company hands sales calls to an AI agent, someone has to decide it is good enough. nSpire can be that check.",
+  points: ["Same product nSpire sells today, with a different learner: the agent practices, and gets a score per skill with evidence.",
+           "nSpire should grade agents, not build them."],
+  kids: [
+   {id: "buyer", label: "Who buys", status: "doing", chip: "Untested",
+    title: "The revenue leader who signs off on the agent",
+    lede: "First, the head of sales or revenue operations who is accountable for the agent. Second, the team that builds it.",
+    points: ["I have not tested either group's willingness to pay. That is the first thing to find out."]},
+   {id: "ask", label: "My ask", status: "doing", chip: "Needs your yes",
+    title: "Let me test it with customers",
+    lede: "Show the report to two or three revenue leaders who are deploying AI agents, and ask whether they would block a release on it."}]},
+
+ {id: "earlier", label: "Earlier work", status: "done", chip: "Before the trial",
+  title: "What I brought in",
+  lede: "The harness reuses ideas I had already built and argued for.",
+  kids: [
+   {id: "panel", label: "Panel Roleplay", status: "done", chip: "Prototype + PRD",
+    title: "Panel Roleplay prototype",
+    lede: "Rehearse a high-stakes meeting with two to four AI panelists, each with a hidden agenda. Built Nov 23 to 26.",
+    points: ["The same ideas carry into the harness: code owns turn order, each role sees only what it needs, and leaks are checked."]},
+   {id: "deck", label: "nSpire's Edge deck", status: "done", chip: "Nov 25",
+    title: "“nSpire's Edge: the system around the roleplay”",
+    lede: "Features get copied. The lasting advantage is the system of practice, evidence per skill and reporting for the institution.",
+    points: ["Written for Neharika, with competitor research."]},
+   {id: "qa", label: "Theo testing", status: "done", chip: "Before the trial",
+    title: "Months of hands-on testing",
+    lede: "Before the trial I spent several months doing unpaid QA and product testing on Theo, so I know the roleplay product as a user."}]},
+
+ {id: "field", label: "Team + customers", status: "doing", chip: "In progress",
+  title: "In the office and in the field",
+  lede: "I'm in the San Francisco office with the team, with daily check-ins, and attending SF customer events.",
+  kids: []},
+
+ {id: "next", label: "What's next", status: "todo", chip: "Not done yet",
+  title: "What is not finished",
+  lede: "The scores are a first reading until people have checked them.",
+  kids: [
+   {id: "labels", label: "People check", status: "doing", chip: "Thu Dec 3",
+    title: "Check the judge against people",
+    lede: "Neharika and I each score the same 20 calls without seeing the judge's scores or which agent was on the call.",
+    points: ["One command then shows where the judge and the people disagree, skill by skill."]},
+   {id: "rerun", label: "Corrected re-run", status: "doing", chip: "Waiting on free limits",
+    title: "Re-run with one buyer's rule fixed",
+    lede: "Marcus's Discovery scores are too low in this suite because a rule was too narrow. The rule is fixed; the re-run is waiting on free-tier limits."},
+   {id: "cheat", label: "A cheating agent", status: "todo", chip: "Not built",
+    title: "An agent built to cheat on purpose",
+    lede: "The right proof that the scores can't be gamed. The memo lists six tricks and which ones are stopped today."},
+   {id: "byo", label: "Bring your own agent", status: "todo", chip: "Not built",
+    title: "Test a customer's agent by web address",
+    lede: "A customer points the harness at their agent, with no need to hand over a prompt."},
+   {id: "app", label: "Inside nSpire's app", status: "todo", chip: "Question for Rahul",
+    title: "A page inside nSpire",
+    lede: "Today it runs from the command line. Running, scoring and reporting are three separate steps a page or a job could call.",
+    points: ["I have not seen the codebase, so how it fits is a question for Rahul."]}]},
+];
+
+// ---- layout: hub in the middle, branches on an inner ellipse, their parts on an outer one ----
+const NS = "http://www.w3.org/2000/svg", CX = 700, CY = 430;
+const svg = document.getElementById("map");
+const mk = (tag, attrs, parent) => { const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]); (parent || svg).append(e); return e; };
+const at = (a, rx, ry) => [CX + rx * Math.cos(a), CY + ry * Math.sin(a)];
+
+const weights = BRANCHES.map(b => Math.max(b.kids.length, 1.6));
+const total = weights.reduce((x, y) => x + y, 0);
+let angle = -Math.PI * 0.06 - (weights[0] / total) * Math.PI;      // the harness sits on the right
+const nodes = [Object.assign(HUB, {x: CX, y: CY, kind: "hub", parent: null})];
+BRANCHES.forEach((b, i) => {
+  const span = weights[i] / total * 2 * Math.PI, mid = angle + span / 2;
+  [b.x, b.y] = at(mid, 285, 190); b.kind = "branch"; b.parent = HUB; b.a = mid; nodes.push(b);
+  b.kids.forEach((k, j) => {
+    const a = angle + span * (j + 0.5) / b.kids.length;
+    [k.x, k.y] = at(a, 545, 345); k.kind = "leaf"; k.parent = b; k.a = a; nodes.push(k);
+  });
+  angle += span;
+});
+
+const linkLayer = mk("g", {}), pulseLayer = mk("g", {}), nodeLayer = mk("g", {});
+for (const r of [["a", 92], ["b", 76], ["c", 112]]) mk("circle", {class: "ring " + r[0], cx: CX, cy: CY, r: r[1]}, linkLayer);
+for (const n of nodes) {
+  if (!n.parent) continue;
+  const p = n.parent, mx = (p.x + n.x) / 2 + (n.y - p.y) * 0.08, my = (p.y + n.y) / 2 - (n.x - p.x) * 0.08;
+  n.link = mk("path", {class: "link", id: "l-" + n.id, d: `M${p.x},${p.y} Q${mx},${my} ${n.x},${n.y}`}, linkLayer);
+  if (n.kind === "branch") {
+    const dot = mk("circle", {class: "pulse", r: 2.5}, pulseLayer);
+    const mo = mk("animateMotion", {dur: (3.4 + nodes.indexOf(n) % 4 * 0.7) + "s", repeatCount: "indefinite"}, dot);
+    mk("mpath", {href: "#l-" + n.id}, mo);
+  }
+}
+for (const n of nodes) {
+  const r = n.kind === "hub" ? 58 : n.kind === "branch" ? 15 : 8;
+  const g = mk("g", {class: `node ${n.kind} ${n.status}`, tabindex: 0, role: "button",
+                     "aria-label": n.label + ". " + n.chip, transform: `translate(${n.x},${n.y})`}, nodeLayer);
+  mk("circle", {class: "halo", r: r + 4}, g);
+  mk("circle", {class: "dot", r}, g);
+  if (n.kind === "hub") {
+    mk("text", {"text-anchor": "middle", y: -2}, g).textContent = n.label;
+    mk("text", {class: "sub", "text-anchor": "middle", y: 18}, g).textContent = n.sub;
+  } else {
+    mk("circle", {class: "core", r: n.kind === "branch" ? 5 : 3}, g);
+    const cos = Math.cos(n.a), sin = Math.sin(n.a), t = mk("text", {}, g);
+    if (Math.abs(cos) > 0.42) { t.setAttribute("x", (cos > 0 ? 1 : -1) * (r + 10));
+      t.setAttribute("text-anchor", cos > 0 ? "start" : "end"); t.setAttribute("dy", "0.35em"); }
+    else { t.setAttribute("text-anchor", "middle"); t.setAttribute("y", sin > 0 ? r + 20 : -(r + 10)); }
+    t.textContent = n.label;
+  }
+  n.g = g;
+  g.addEventListener("click", () => select(n));
+  g.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(n); } });
+}
+
+// ---- the readout panel: all text set with textContent ----
+const el = (tag, cls, text) => { const e = document.createElement(tag);
+  if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+let current = null;
+
+function select(n) {
+  current = n;
+  for (const m of nodes) { m.g.classList.toggle("sel", m === n); if (m.link) m.link.classList.remove("on"); }
+  for (let m = n; m && m.link; m = m.parent) m.link.classList.add("on");
+  const body = el("div"); body.id = "body";
+  const trail = []; for (let m = n; m; m = m.parent) trail.unshift(m.label);
+  body.append(el("div", "path", trail.join("  /  ")), el("h1", null, n.title), el("span", "chip " + n.status, n.chip),
+              el("p", "lede", n.lede));
+  if (n.bars) {
+    const bars = el("div", "bars"), legend = el("div", "legend");
+    for (const [cls, name] of [["one", "Pitches first"], ["two", "Asks questions first"]]) {
+      const item = el("span"), sw = el("span", "sw");
+      sw.style.background = cls === "one" ? "var(--text-3)" : "var(--teal-hi)";
+      item.append(sw, name); legend.append(item);
+    }
+    bars.append(legend);
+    for (const [name, one, two] of SKILLS) {
+      const row = el("div", "skill"), head = el("div", "name", name);
+      head.append(el("span", null, one.toFixed(1) + "  vs  " + two.toFixed(1)));
+      row.append(head);
+      for (const [cls, v] of [["one", one], ["two", two]]) {
+        const track = el("div", "track"), fill = el("i", cls);
+        fill.style.width = (v / 3 * 100) + "%"; track.append(fill, el("span", "bar")); row.append(track);
+      }
+      bars.append(row);
+    }
+    bars.append(el("div", "note", "Average score of 3 across 15 calls each. Amber line: the pass bar of 2."));
+    body.append(bars);
+  }
+  if (n.stats) { const s = el("div", "stats");
+    for (const [big, small] of n.stats) { const c = el("div", "stat"); c.append(el("b", null, big), el("span", null, small)); s.append(c); }
+    body.append(s); }
+  if (n.points) { const ul = el("ul", "points"); for (const p of n.points) ul.append(el("li", null, p)); body.append(ul); }
+  if (n.links) { const box = el("div", "links");
+    for (const [text, href] of n.links) { const a = el("a", null, text + "  ↗"); a.href = href; a.target = "_blank"; a.rel = "noopener"; box.append(a); }
+    body.append(box); }
+  document.getElementById("body").replaceWith(body);
+}
+
+// Presenting order: hub, then each branch followed by its parts.
+function step(by) { const i = nodes.indexOf(current); select(nodes[(i + by + nodes.length) % nodes.length]); }
+document.getElementById("prev").addEventListener("click", () => step(-1));
+document.getElementById("next").addEventListener("click", () => step(1));
+document.addEventListener("keydown", e => {
+  if (e.key === "ArrowRight") { e.preventDefault(); step(1); }
+  if (e.key === "ArrowLeft") { e.preventDefault(); step(-1); }
+});
+
+for (const [big, small] of [["30", "real conversations"], ["319", "tests pass"], ["39", "commits in 4 days"], ["$0", "spent"]]) {
+  const s = el("span"); s.append(el("b", null, big), " " + small); document.getElementById("readouts").append(s);
+}
+select(nodes.find(n => n.id === "results"));
+
+// ---- background: slow drifting specks (skipped when the viewer prefers less motion) ----
+if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  const c = document.getElementById("dust"), x = c.getContext("2d");
+  const specks = Array.from({length: 46}, () => ({x: Math.random(), y: Math.random(), v: 0.00015 + Math.random() * 0.0004, r: 0.6 + Math.random() * 1.2}));
+  function size() { c.width = c.clientWidth; c.height = c.clientHeight; }
+  size(); addEventListener("resize", size);
+  (function draw() {
+    x.clearRect(0, 0, c.width, c.height); x.fillStyle = "rgba(92,176,255,.45)";
+    for (const s of specks) { s.y -= s.v; if (s.y < 0) s.y = 1;
+      x.beginPath(); x.arc(s.x * c.width, s.y * c.height, s.r, 0, 6.3); x.fill(); }
+    requestAnimationFrame(draw);
+  })();
+}
+</script>
+</body></html>

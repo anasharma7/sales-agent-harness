@@ -46,6 +46,7 @@ I built a working tool that tests an AI sales agent against practice buyers and 
 
 ## Where to look
 
-- Report: `reports/real-dec01b.html` · hosted: https://claude.ai/artifact/HvzdiyoaBcr7VJjqGT3FA1
-- Showcase: `showcase/index.html` · hosted: https://claude.ai/artifact/9FhdwXvowL4bLuUFwjX4kT
-- Memo: `docs/memo.md`
+- Readiness report: [reports/real-dec01b.html](../reports/real-dec01b.html)
+- Click-through showcase: [showcase/index.html](../showcase/index.html)
+- Trial map: [showcase/trial-map.html](../showcase/trial-map.html)
+- Position memo: [docs/memo.md](memo.md)

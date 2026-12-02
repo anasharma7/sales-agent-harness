@@ -139,8 +139,9 @@ aside{border-left:0;border-top:1px solid var(--line)}.readouts{margin-left:0}foo
 
 <script>
 // Every number here comes from the repo or the saved suite real-dec01b (scorer v3), Dec 2, 2026.
-const REPORT = "https://claude.ai/artifact/HvzdiyoaBcr7VJjqGT3FA1";
-const SHOWCASE = "https://claude.ai/artifact/9FhdwXvowL4bLuUFwjX4kT";
+// Relative paths, so the links work from a clone and inside the all-work page (index.html at the repo root).
+const REPORT = ["report", "../reports/real-dec01b.html"];
+const SHOWCASE = ["showcase", "index.html"];
 const SKILLS = [["Discovery", 0.2, 1.9], ["Objection handling", 1.0, 1.9], ["Next step", 1.8, 2.1], ["Accuracy", 3.0, 3.0]];
 
 const HUB = {id: "hub", label: "Ana Sharma", sub: "FDE TRIAL", status: "doing", chip: "Trial in progress",
@@ -369,7 +370,12 @@ function select(n) {
     body.append(s); }
   if (n.points) { const ul = el("ul", "points"); for (const p of n.points) ul.append(el("li", null, p)); body.append(ul); }
   if (n.links) { const box = el("div", "links");
-    for (const [text, href] of n.links) { const a = el("a", null, text + "  ↗"); a.href = href; a.target = "_blank"; a.rel = "noopener"; box.append(a); }
+    for (const [text, [work, href]] of n.links) {
+      const a = el("a", null, text + "  \u2192"); a.href = href;
+      // Inside the all-work page, ask it to switch tabs instead of loading the page in this frame.
+      a.addEventListener("click", e => { if (window.parent !== window) { e.preventDefault(); parent.postMessage({open: work}, "*"); } });
+      box.append(a);
+    }
     body.append(box); }
   document.getElementById("body").replaceWith(body);
 }

@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Newsreader:wght@500&display=swap" rel="stylesheet">
+<title>Sales agent harness:
+progress update</title>
+<style>
+:root{color-scheme:light;--bg:#FFFFFF;--panel:#F7F6F3;--border:#E9E9E7;--text:#37352F;
+--text2:#6B6A66;--cobalt-ink:#175FAE;--serif:Newsreader,Georgia,serif;
+--sans:Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:400 16px/1.65 var(--sans)}
+main{max-width:740px;margin:0 auto;padding-block:48px 88px;
+padding-left:max(20px,env(safe-area-inset-left,0px));padding-right:max(20px,env(safe-area-inset-right,0px))}
+h1{font:500 36px/1.15 var(--serif);letter-spacing:-0.01em;margin:0 0 12px;text-wrap:balance}
+h2{font:600 19px/1.35 var(--sans);margin:40px 0 10px;text-wrap:balance}
+p{margin:0 0 14px}
+ul,ol{margin:0 0 14px;padding-left:22px}
+li{margin-bottom:6px}
+a{color:var(--cobalt-ink)}
+code{font:14px ui-monospace,Menlo,monospace;background:var(--panel);border-radius:4px;padding:1px 5px}
+.tablewrap{overflow-x:auto;margin:8px 0 18px}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th{text-align:left;font-weight:600;border-bottom:1px solid var(--text2);padding:8px 12px 8px 0}
+td{border-top:1px solid var(--border);padding:9px 12px 9px 0;vertical-align:top}
+td:first-child{font-weight:600;min-width:9em}
+</style>
+</head><body><main>
+<h1 id="sales-agent-harness-progress-update">Sales agent harness:
+progress update</h1>
+<p><strong>From:</strong> Ana Sharma · <strong>To:</strong> Sumanta
+Chakraborty · <strong>Date:</strong> Dec 2, 2026 ·
+<strong>Covers:</strong> Nov 29 to Dec 2</p>
+<h2 id="in-one-line">In one line</h2>
+<p>I built a working tool that tests an AI sales agent against practice
+buyers and reports whether it is ready to talk to customers, with the
+exact lines behind every score.</p>
+<h2 id="what-exists-today">What exists today</h2>
+<div class="tablewrap"><table>
+<tbody>
+<tr>
+<td><strong>A working harness</strong></td>
+<td>Runs with one command. Three practice buyers, each holding facts
+they share only when the agent asks the right question. Two agents to
+compare.</td>
+</tr>
+<tr>
+<td><strong>Real results</strong></td>
+<td>30 real conversations, scored on four skills by a judge from a
+different model family than the agents.</td>
+</tr>
+<tr>
+<td><strong>A readiness report</strong></td>
+<td>Pass or fail per agent, per skill, with the turns that explain each
+score.</td>
+</tr>
+<tr>
+<td><strong>A click-through showcase</strong></td>
+<td>Meet the buyers, replay a real call, see the scores and the verdict.
+Made for a first-time viewer.</td>
+</tr>
+<tr>
+<td><strong>A position memo</strong></td>
+<td>What nSpire should become if AI agents run sales calls, who would
+buy it, and what to build first.</td>
+</tr>
+<tr>
+<td><strong>A human check, ready to run</strong></td>
+<td>Neharika and I score 20 conversations blind on Thu Dec 3, and one
+command compares us with the judge.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="what-the-results-say">What the results say</h2>
+<ul>
+<li><strong>It tells a better agent from a worse one.</strong> The agent
+that asks questions first averaged 1.9 of 3 on Discovery. The one that
+pitches first averaged 0.2.</li>
+<li><strong>It is honest.</strong> Neither agent passed the bar of 2 of
+3 on every skill.</li>
+<li><strong>It is cheap.</strong> The whole 30-conversation suite,
+scoring included, took about 17 minutes and costs $0.085 at paid prices.
+I spent nothing: it ran on free tiers.</li>
+<li><strong>It caught its own mistakes.</strong> Two judges agreed on
+Objection handling in only 15 of 30 conversations, which exposed two
+gaps in my rubric. I fixed both. Re-running also caught a practice buyer
+giving away a secret in 6 of 7 calls.</li>
+</ul>
+<h2 id="proof-of-work">Proof of work</h2>
+<ul>
+<li><strong>36 commits in four days</strong> (9 on Nov 29, 8 on Nov 30,
+15 on Dec 1, 4 on Dec 2), all on <code>main</code> in the private repo
+<code>anasharma7/sales-agent-harness</code>.</li>
+<li><strong>319 automated tests pass</strong>, all offline with no model
+calls. About 4,000 lines of code and 3,300 lines of tests.</li>
+<li><strong>Every decision is written down</strong> in
+<code>CHANGES.md</code>: what I built, why, what I rejected, and the
+real test output for each of 24 stages.</li>
+<li><strong>All data is made up.</strong> No real customer or company
+data anywhere.</li>
+</ul>
+<h2 id="what-is-not-done">What is not done</h2>
+<ul>
+<li>The scores are <strong>not yet checked against human
+judgment</strong>. That is Thursday. Until then they are a first
+reading.</li>
+<li>An agent built to cheat on purpose, and testing a customer's agent
+by web address, are <strong>not built</strong>.</li>
+<li>It runs from the command line. It is <strong>not inside nSpire's
+app</strong>; I have not seen the codebase, and how it would fit is a
+question for Rahul.</li>
+<li>One buyer's Discovery scores are understated by a rule I have since
+corrected. The re-run is waiting on free-tier limits.</li>
+</ul>
+<h2 id="next">Next</h2>
+<ol type="1">
+<li><strong>Thu Dec 3:</strong> label 20 conversations with Neharika and
+report how well the judge matches us.</li>
+<li><strong>Then:</strong> fix whatever the labels expose, finish the
+corrected re-run, and prepare the demo.</li>
+<li><strong>My ask:</strong> let me show the report to two or three
+revenue leaders who are deploying AI agents, and ask whether they would
+block a release on it.</li>
+</ol>
+<h2 id="where-to-look">Where to look</h2>
+<ul>
+<li>Readiness report: <a
+href="../reports/real-dec01b.html">reports/real-dec01b.html</a></li>
+<li>Click-through showcase: <a
+href="../showcase/index.html">showcase/index.html</a></li>
+<li>Trial map: <a
+href="../showcase/trial-map.html">showcase/trial-map.html</a></li>
+<li>Position memo: <a href="memo.html">docs/memo.md</a></li>
+</ul>
+</main></body></html>

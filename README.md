@@ -6,10 +6,9 @@ Tests AI sales agents against simulated buyers and reports how ready each agent 
 
 ## Sample reports
 
-GitHub shows these HTML files as source code. To see them as pages, open the file from a clone, or use the hosted copies (private links; ask Ana for access):
+GitHub shows these HTML files as source code. To see them as pages, open [`index.html`](index.html) from a clone: one page with a tab for every piece of work (trial map, showcase, readiness report, position memo, progress update, earlier report versions). A hosted copy is at https://claude.ai/artifact/TjLYURt2trXyGsEij2JFLh (private; ask Ana for access). Each tab has its own address, such as `#report` or `#memo`.
 
-- Showcase: https://claude.ai/artifact/9FhdwXvowL4bLuUFwjX4kT
-- Readiness report: https://claude.ai/artifact/HvzdiyoaBcr7VJjqGT3FA1
+The memo and progress update are written in Markdown; `uv run python scripts/build_docs.py` rebuilds their web copies and the one-page PDF (needs pandoc, and Chrome for the PDF).
 
 - [`showcase/index.html`](showcase/index.html): the click-through showcase. Meet the buyers, step through a real call turn by turn, see how it was scored, then the verdict. Built from the same 30 real conversations. Open it with a double-click, or rebuild it with `uv run harness showcase --suite-id real-dec01b`.
 - [`labels/real-dec01b-sheet.html`](labels/real-dec01b-sheet.html): the labeling sheet for the human check. Two people score the same 20 conversations without seeing the judge's scores or the agent's name, then `uv run harness agreement <a.csv> <b.csv>` compares them with the judge.

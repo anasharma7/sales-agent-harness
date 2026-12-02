@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ana's nSpire Work</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* Layout: a slim bar of tabs on top, the chosen piece of work filling the rest of the screen.
+   Single dark theme by choice, to match the trial map; nSpire's cobalt marks the open tab.
+   Each tab has its own address (#map, #report, ...), so every piece has a link of its own. */
+:root{color-scheme:dark;--bg:#070B14;--panel:#0C1320;--line:#1D2A44;--text:#E6EDF7;--text-2:#93A4C0;
+--cobalt:#2383E2;--cobalt-hi:#5CB0FF;
+--display:"Chakra Petch","Avenir Next Condensed",system-ui,sans-serif;
+--body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--text);font:400 14px/1.4 var(--body);
+display:grid;grid-template-rows:auto minmax(0,1fr)}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:6px 22px;padding:8px 16px 0;
+border-bottom:1px solid var(--line);background:var(--panel)}
+.brand{font:600 13px/1.2 var(--display);letter-spacing:.14em;text-transform:uppercase;padding-bottom:8px;white-space:nowrap}
+.brand b{color:var(--cobalt-hi);font-weight:600}
+nav{display:flex;gap:2px;overflow-x:auto;min-width:0;flex:1 1 auto;scrollbar-width:none}
+nav a{display:block;padding:8px 12px 10px;color:var(--text-2);text-decoration:none;white-space:nowrap;
+border-bottom:2px solid transparent;font-weight:600}
+nav a small{display:block;font-weight:400;font-size:11.5px;color:var(--text-2);opacity:.8}
+nav a:hover{color:var(--text)}
+nav a[aria-current="page"]{color:var(--text);border-bottom-color:var(--cobalt-hi)}
+nav a:focus-visible{outline:2px solid var(--cobalt-hi);outline-offset:-2px}
+nav .sep{width:1px;background:var(--line);margin:8px 6px 12px;flex:none}
+iframe{display:block;width:100%;height:100%;border:0;background:#FFFFFF}
+@media (max-width:700px){nav a small{display:none}}
+</style></head><body>
+<header>
+  <div class="brand"><b>nSpire</b> &middot; Ana Sharma &middot; work so far</div>
+  <nav id="tabs" aria-label="Pieces of work"></nav>
+</header>
+<iframe id="view" title="Selected piece of work"></iframe>
+<script>
+// One entry per piece of work: its address (#id), its file, and a few words on what it is.
+const WORK = [
+  ["map", "Trial map", "Everything at a glance", "showcase/trial-map.html"],
+  ["showcase", "Showcase", "Replay a real call", "showcase/index.html"],
+  ["report", "Readiness report", "30 calls, scores, evidence", "reports/real-dec01b.html"],
+  ["memo", "Position memo", "What nSpire should become", "docs/memo.html"],
+  ["update", "Progress update", "Nov 29 to Dec 2, one page", "docs/progress-update.html"],
+  null,
+  ["report-v1", "Report, scorer v1", "Earlier: first judge", "reports/real-dec01b-v1.html"],
+  ["report-v2", "Report, scorer v2", "Earlier: second judge", "reports/real-dec01b-v2.html"],
+];
+const byId = Object.fromEntries(WORK.filter(Boolean).map(w => [w[0], w]));
+const tabs = document.getElementById("tabs"), view = document.getElementById("view");
+
+for (const w of WORK) {
+  if (!w) { tabs.append(Object.assign(document.createElement("span"), {className: "sep"})); continue; }
+  const [id, label, note] = w, a = document.createElement("a"), small = document.createElement("small");
+  a.href = "#" + id; a.id = "tab-" + id; a.textContent = label; small.textContent = note; a.append(small);
+  tabs.append(a);
+}
+
+function show() {
+  const id = byId[location.hash.slice(1)] ? location.hash.slice(1) : "map";
+  const [, label, , file] = byId[id];
+  if (view.getAttribute("src") !== file) view.setAttribute("src", file);
+  view.title = label;
+  document.title = label + " · Ana's nSpire Work";
+  for (const a of tabs.querySelectorAll("a")) a.setAttribute("aria-current", a.id === "tab-" + id ? "page" : "false");
+  document.getElementById("tab-" + id).scrollIntoView({block: "nearest", inline: "nearest"});
+}
+addEventListener("hashchange", show);
+// The trial map asks for a tab by name when one of its links is clicked.
+addEventListener("message", e => { const id = e.data && e.data.open; if (byId[id]) location.hash = id; });
+show();
+</script>
+</body></html>

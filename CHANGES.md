@@ -934,3 +934,24 @@ uv run pytest -q    -> 319 passed, 2 deselected
 **Not checked:** phone width; stepping through every node; the page after publishing.
 
 **One-line explanation:** the same facts as the progress update, laid out as a map you can click through while you talk.
+
+## Stage 26 (Dec 2): one link for all the work
+
+**Why:** the work was spread over separate private pages and files; GitHub shows HTML as source code, and the links in the PDF pointed at hosted pages that others can't open. Ana needs to open everything, and later share it, from one place.
+
+**What:**
+- `index.html` at the repo root: a slim bar of tabs over a full-screen view. Tabs: trial map, showcase, readiness report, position memo, progress update, and the v1 and v2 reports. Each tab has its own address (`#map`, `#showcase`, `#report`, `#memo`, `#update`, `#report-v1`, `#report-v2`), so every piece has a link of its own. Works from a clone with a double-click, and as one hosted page.
+- `scripts/build_docs.py`: builds `docs/memo.html` and `docs/progress-update.html` (nSpire brand, readable on screen) and the one-page `docs/progress-update.pdf` from the Markdown, so the three never drift apart. The PDF's links open the local files.
+- The trial map's links are now relative. Inside the tab page they switch tabs (the map sends the tab page a message); opened on its own they load the file.
+
+**Left out on purpose:** the labeling sheet (a hosted page can't download files, so the labels couldn't be saved; it stays a local file) and the fake sample report (it caused the "30 or 12?" mix-up).
+
+**Checked in a browser (Dec 2):** served locally at 1440 x 860. Opened `#map`, clicked the harness node and its showcase link: the tab page switched to `#showcase`. Opened `#memo` directly: the memo rendered. No console errors. `build_docs.py` wrote all three files; the PDF is one page and its four links point at files that exist.
+
+**Not checked:** the hosted copy (the browser here isn't signed in to Claude); phone width.
+
+```
+uv run pytest -q    -> 319 passed, 2 deselected
+```
+
+**One-line explanation:** one page, one link, a tab for each piece of work.

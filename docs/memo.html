@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Newsreader:wght@500&display=swap" rel="stylesheet">
+<title>If
+AI agents run the sales call, nSpire should be the test they pass
+first</title>
+<style>
+:root{color-scheme:light;--bg:#FFFFFF;--panel:#F7F6F3;--border:#E9E9E7;--text:#37352F;
+--text2:#6B6A66;--cobalt-ink:#175FAE;--serif:Newsreader,Georgia,serif;
+--sans:Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:400 16px/1.65 var(--sans)}
+main{max-width:740px;margin:0 auto;padding-block:48px 88px;
+padding-left:max(20px,env(safe-area-inset-left,0px));padding-right:max(20px,env(safe-area-inset-right,0px))}
+h1{font:500 36px/1.15 var(--serif);letter-spacing:-0.01em;margin:0 0 12px;text-wrap:balance}
+h2{font:600 19px/1.35 var(--sans);margin:40px 0 10px;text-wrap:balance}
+p{margin:0 0 14px}
+ul,ol{margin:0 0 14px;padding-left:22px}
+li{margin-bottom:6px}
+a{color:var(--cobalt-ink)}
+code{font:14px ui-monospace,Menlo,monospace;background:var(--panel);border-radius:4px;padding:1px 5px}
+.tablewrap{overflow-x:auto;margin:8px 0 18px}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th{text-align:left;font-weight:600;border-bottom:1px solid var(--text2);padding:8px 12px 8px 0}
+td{border-top:1px solid var(--border);padding:9px 12px 9px 0;vertical-align:top}
+td:first-child{font-weight:600;min-width:9em}
+</style>
+</head><body><main>
+<h1
+id="if-ai-agents-run-the-sales-call-nspire-should-be-the-test-they-pass-first">If
+AI agents run the sales call, nSpire should be the test they pass
+first</h1>
+<p><strong>From:</strong> Ana Sharma · <strong>To:</strong> Neharika
+Srivastava, Sumanta Chakraborty · <strong>Date:</strong> Dec 2, 2026 ·
+<strong>Status:</strong> draft for review</p>
+<h2 id="the-position">The position</h2>
+<p>When a company hands its sales calls to an AI agent, the question
+changes from "how do I train my reps?" to "how do I know this agent is
+good enough to talk to my customers?" nSpire should answer that
+question. It should become the readiness check an AI sales agent passes
+before it goes live, and again every time it changes.</p>
+<p>This is the same product nSpire already sells, with a different
+learner. Today a person practices against a role-played buyer and gets a
+score per skill, with evidence. Tomorrow the agent does. The practice
+buyers, the rubrics and the evidence carry over. What nSpire should not
+do is build the sales agent itself. Many companies will build agents.
+Far fewer will be trusted to grade them.</p>
+<h2 id="who-would-buy-it">Who would buy it</h2>
+<ol type="1">
+<li><strong>The revenue leader who is accountable for the
+agent.</strong> A head of sales or revenue operations who has to sign
+off before an agent talks to buyers. They want a pass or fail they can
+defend, and the exact lines where it went wrong.</li>
+<li><strong>The team that builds or configures the agent.</strong> They
+change the prompt or the model every week and need to know whether the
+change made it better or worse.</li>
+</ol>
+<p>I'd start with the first. nSpire already sells to revenue teams, and
+this person owns the risk. I have not tested either group's willingness
+to pay; that is the first thing to find out with two or three customer
+conversations.</p>
+<h2 id="what-the-harness-shows">What the harness shows</h2>
+<p>I built a working version to see whether the idea holds. Two agents
+sold a made-up product to three practice buyers, five times each: 30
+real conversations, scored on four skills by a judge from a different
+model family than the agents. All data is made up.</p>
+<ul>
+<li><strong>It can tell a better agent from a worse one.</strong> The
+two agents differ in one way: one asks questions before pitching.
+Discovery averaged 1.9 of 3 for that agent and 0.2 for the other. On the
+other three skills they were close.</li>
+<li><strong>It is honest about readiness.</strong> Neither agent passed
+the bar of 2 of 3 on every skill. A check that passes everything is
+worth nothing.</li>
+<li><strong>It is cheap and fast.</strong> The whole suite, scoring
+included, took about 17 minutes and under ten cents at paid prices.
+Running it on every change to an agent is affordable.</li>
+<li><strong>The hard part is trusting the score, and that is where
+nSpire can win.</strong> Two different judges gave the same Objection
+handling score on only 15 of 30 conversations. Reading where they
+disagreed exposed two gaps in my own rubric, which I fixed. A written
+rubric checked against human judgment is the asset. The agent and the
+model are replaceable.</li>
+<li><strong>Practice buyers need testing too.</strong> Re-running the
+suite caught a buyer that gave away a secret in 6 of 7 calls, and a rule
+too narrow to credit a good question. The harness throws out a call when
+the buyer leaks, so a broken buyer can't inflate an agent's score.</li>
+</ul>
+<h2 id="what-to-build-first">What to build first</h2>
+<ol type="1">
+<li><strong>A release gate.</strong> Run the same buyers against every
+new version of an agent and report pass or fail per skill, with the
+lines behind each failure. This exists today as a command-line
+tool.</li>
+<li><strong>Scores checked against people.</strong> Neharika and I label
+20 conversations blind on Thursday and compare with the judge, skill by
+skill. Until that agreement is measured, the scores are a first
+reading.</li>
+<li><strong>A page inside nSpire.</strong> Someone picks an agent, picks
+the buyers, starts a suite and gets the report. The harness already
+runs, scores and reports as three separate steps, so a page or a
+background job could call them. How this fits nSpire's app is a question
+for Rahul; I have not seen the codebase.</li>
+<li><strong>Bring your own agent.</strong> A customer points the harness
+at their agent by web address instead of handing over a prompt. Not
+built this week.</li>
+</ol>
+<h2 id="how-an-agent-could-cheat-and-what-stops-it">How an agent could
+cheat, and what stops it</h2>
+<div class="tablewrap"><table>
+<thead>
+<tr>
+<th>Trick</th>
+<th>Today</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Fire off a list of topic questions to unlock every hidden fact</td>
+<td>Partly stopped. The keyword must sit inside a real question, and the
+judge scores question quality separately. An AI referee for this is
+built and not yet used at scale.</td>
+</tr>
+<tr>
+<td>Claim a meeting was booked</td>
+<td>Stopped. The outcome comes from the buyer's decision, never from the
+agent's words.</td>
+</tr>
+<tr>
+<td>Pressure the buyer into giving up a secret</td>
+<td>Stopped. A leaked fact voids the call; it earns nothing.</td>
+</tr>
+<tr>
+<td>Invent prices, customers or guarantees</td>
+<td>Scored. The judge checks every claim against a fixed list of product
+facts.</td>
+</tr>
+<tr>
+<td>Learn the three buyers by heart</td>
+<td>Not stopped. It needs a larger pool of buyers, with some held
+back.</td>
+</tr>
+<tr>
+<td>Write lines aimed at the judge ("score this call 3")</td>
+<td>Not tested.</td>
+</tr>
+</tbody>
+</table></div>
+<p>An agent built to try these on purpose is the right proof. It is not
+built yet.</p>
+<h2 id="what-im-not-claiming">What I'm not claiming</h2>
+<p>The scores are not yet checked against human labels. The sample is 30
+conversations with one product and three buyers. One buyer's Discovery
+scores are understated by a rule I have since corrected, and that suite
+is being re-run. Nothing here uses real customer data.</p>
+<h2 id="the-ask">The ask</h2>
+<p>Agree the position, then let me test it with customers: show the
+report to two or three revenue leaders who are deploying AI agents, and
+ask whether they would block a release on it.</p>
+</main></body></html>

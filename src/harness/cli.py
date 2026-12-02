@@ -5,6 +5,7 @@ here could be called from any of them.
 """
 
 import argparse
+import itertools
 import sys
 import textwrap
 from datetime import date, datetime
@@ -24,6 +25,8 @@ from harness.pricing import PRICES_RETRIEVED, cost_usd, total_cost_usd
 from harness.personas import REPO_ROOT
 from harness.report import build_report, render_html
 from harness.showcase import build_showcase, render_showcase
+from harness.labeling import (DEFAULT_SAMPLE, LabelError, build_labeling, format_agreement,
+                              judge_labels, read_labels, render_labeling)
 from harness.runner import DEFAULT_MAX_TURNS, DEFAULT_TIMEOUT_S, run_conversation
 from harness.scorer import SCORER_VERSION, Scorer
 from harness.settings import SettingsError, judge_model
@@ -32,6 +35,7 @@ from harness.suite import format_preview, run_suite, score_suite
 
 REPORTS_DIR = REPO_ROOT / "reports"
 SHOWCASE_PATH = REPO_ROOT / "showcase" / "index.html"
+LABELS_DIR = REPO_ROOT / "labels"
 
 FAKE_BANNER = ("=== FAKE MODE: scripted lines, no model calls. "
                "Shows the plumbing, not agent quality. ===")
@@ -106,6 +110,23 @@ def build_parser() -> argparse.ArgumentParser:
     showcase.add_argument("--out", type=Path, default=None,
                           help=f"default: {SHOWCASE_PATH.relative_to(REPO_ROOT)}")
     _add_db_arg(showcase)
+
+    sheet = commands.add_parser(
+        "label-sheet", help="write the page people use to score a sample of conversations")
+    sheet.add_argument("--suite-id", default=None, help="default: the newest suite")
+    sheet.add_argument("--n", type=int, default=DEFAULT_SAMPLE,
+                       help=f"how many conversations to label (default {DEFAULT_SAMPLE})")
+    sheet.add_argument("--out", type=Path, default=None,
+                       help="default: labels/<suite>-sheet.html")
+    _add_db_arg(sheet)
+
+    agree = commands.add_parser(
+        "agreement", help="compare people's labels with the judge and with each other")
+    agree.add_argument("files", nargs="+", type=Path, help="CSV files downloaded from the sheet")
+    agree.add_argument("--suite-id", default=None, help="default: the suite named in the files")
+    agree.add_argument("--scorer-version", default=None,
+                       help="default: the newest version that scored this suite")
+    _add_db_arg(agree)
 
     show = commands.add_parser("show", help="print a saved run")
     show.add_argument("run_id")
@@ -438,6 +459,62 @@ def cmd_showcase(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_label_sheet(args: argparse.Namespace) -> int:
+    with Store(args.db) as store:
+        suite_id = args.suite_id or _newest_suite(store)
+        if suite_id is None or not store.list_runs(suite_id=suite_id):
+            print("No such suite saved. Run `harness suite` first.", file=sys.stderr)
+            return 2
+        data = build_labeling(store, suite_id=suite_id, n=args.n,
+                              personas=load_personas(), scenario=load_scenario())
+    if not data["items"]:
+        print(f"Suite {suite_id} has no conversations that can be scored.", file=sys.stderr)
+        return 2
+    path = args.out or LABELS_DIR / f"{suite_id}-sheet.html"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(render_labeling(data), encoding="utf-8")
+    print(f"Labeling sheet for suite {suite_id} ({len(data['items'])} conversations, "
+          f"agent names and judge scores hidden): {path}")
+    return 0
+
+
+def cmd_agreement(args: argparse.Namespace) -> int:
+    try:
+        people = [read_labels(path) for path in args.files]
+    except (LabelError, OSError) as e:
+        print(f"Can't read the labels: {e}", file=sys.stderr)
+        return 2
+    suites = {p.suite_id for p in people}
+    suite_id = args.suite_id or (suites.pop() if len(suites) == 1 else None)
+    if suite_id is None:
+        print(f"The files name different suites ({sorted(map(str, suites))}); "
+              "pass --suite-id.", file=sys.stderr)
+        return 2
+    with Store(args.db) as store:
+        known = {r.transcript.run_id for r in store.list_runs(suite_id=suite_id)}
+        for p in people:
+            strays = sorted({run_id for run_id, _ in p.scores} - known)
+            if strays:
+                print(f"{p.name}'s file labels runs that aren't in suite {suite_id}: "
+                      f"{strays[:3]}", file=sys.stderr)
+                return 2
+        versions = store.scorer_versions(suite_id)
+        version = args.scorer_version or (versions[-1] if versions else SCORER_VERSION)
+        judge = judge_labels(store, suite_id, version)
+    if not judge.scores:
+        print(f"Suite {suite_id} has no {version} scores. Run `harness score` first.",
+              file=sys.stderr)
+        return 2
+    print(f"Suite {suite_id}. Columns: same = same score; within 1 = at most 1 apart; "
+          "same side = both pass (2+) or both fail;\ngap = first minus second, on average; "
+          "kappa = weighted agreement beyond chance (1 perfect, 0 chance).\n")
+    blocks = [format_agreement(p, judge) for p in people]
+    # Python idiom: itertools.combinations gives every pair once, like a nested i<j loop.
+    blocks += [format_agreement(a, b) for a, b in itertools.combinations(people, 2)]
+    print("\n\n".join(blocks))
+    return 0
+
+
 def cmd_report(args: argparse.Namespace) -> int:
     with Store(args.db) as store:
         suite_id = args.suite_id or _newest_suite(store)
@@ -494,6 +571,10 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_report(args)
     if args.command == "showcase":
         return cmd_showcase(args)
+    if args.command == "label-sheet":
+        return cmd_label_sheet(args)
+    if args.command == "agreement":
+        return cmd_agreement(args)
     if args.command == "show":
         return cmd_show(args)
     if args.command == "purge":

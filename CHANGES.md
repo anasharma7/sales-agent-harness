@@ -881,3 +881,34 @@ node --check on the page script                            -> no syntax errors
 
 **One-line explanation:** the same saved data as the report, told as a story you click through, with nothing on the page that didn't happen.
 
+
+## Stage 24 (Dec 2): the human-label check (labeling sheet + agreement report)
+
+**Why:** every report says the scores aren't checked against people yet. Neharika and Ana label together on Thu Dec 3. This stage builds what that session needs: a way to score a sample blind, and a way to compare the labels with the judge.
+
+**Decisions (Ana, Dec 2):** one offline HTML page (no spreadsheet, nothing leaves the laptop); a labeler sees what the judge saw; both people label all 20, so we also get person-vs-person agreement, the ceiling the judge is measured against.
+
+**What:**
+- `labeling.py` `pick_sample()`: groups scorable runs by (agent, buyer); inside a group, the conversations where saved scorer versions disagreed most come first; then takes one from each group in turn until there are 20. No randomness: the same suite gives the same sample. Shown in a fixed shuffled order so the agents are mixed.
+- `labeling_template.html`: one conversation at a time. Transcript on the left ("Rep" and "Buyer", never the agent's name), the rubric's written anchors as 0–3 choices on the right, an optional note per skill. Shows the same rules, product description, product facts and harness record (which hidden facts were earned, the buyer's decision) the judge is given. Hides the judge's scores and reasons. Progress is kept in the browser; "Download my labels" saves a CSV. No web fonts or links, so it works with no network.
+- `harness label-sheet --suite-id <id> [--n 20]` writes `labels/<suite>-sheet.html`.
+- `harness agreement a.csv b.csv` prints, per skill, each person vs. the judge and the people vs. each other: same score, within 1, same side of the pass bar (2), average gap (who scores higher), and weighted kappa (agreement beyond chance; a miss by 2 costs four times a miss by 1). It lists every score 2 or more apart, by run ID, to read together. A bad file is refused with its line number.
+
+**One difference from the judge, on purpose:** the judge is given hidden-fact IDs, not their text, and so is the labeler (`budget frozen q3`: earned on turn 3). The instructions say: if you disagree with what the harness recorded, score your own view and write a note. That matters for Marcus, whose Discovery in `real-dec01b` is capped by the old keyword list.
+
+**Rejected:** a random sample (20 of 30 could miss the Objection handling disagreements, which are the point); showing the judge's score beside the form (anchors the labeler); saving human labels into the scores table (they're a different kind of record; CSV files are easy to read and share).
+
+```
+uv run pytest -q                                   -> 319 passed, 2 deselected
+uv run harness label-sheet --suite-id real-dec01b
+    -> Labeling sheet for suite real-dec01b (20 conversations, agent names and judge scores hidden)
+sample: 3 or 4 conversations per agent-buyer pair; 12 of the 15 where v1 and v3 differ on Objection handling
+```
+
+**Checked in a browser (Dec 2):** served locally at 1280 px. Picked scores, typed a name and a note with commas and quotes, pressed Download: the file had the right columns and quoting, and `harness agreement` read it back. Progress was saved. No console errors.
+
+**Not checked:** a full 80-score session; Safari or Firefox; opening by double-click in Chrome (the preview pane shows local files as a snapshot that can't save progress; the page says so if saving fails).
+
+**Caution on the numbers:** with 20 conversations, kappa is rough. Read the counts first, and treat kappa as a direction, not a result.
+
+**One-line explanation:** two people score the same 20 calls without seeing the judge, and one command says where the judge and the people part ways.

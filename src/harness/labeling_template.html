@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Labeling sheet</title>
+<style>
+/* Layout: the transcript on the left, the rubric pinned on the right, one conversation
+   at a time. Tokens are nSpire's brand guidelines (docs/brand-guidelines.md). Light only.
+   System fonts only, so the page works with no network. */
+:root{--bg:#FFFFFF;--panel:#F7F6F3;--panel-deep:#F1F0EC;--border:#E9E9E7;--border-strong:#DCDBD7;
+--text:#37352F;--text2:#6B6A66;--text3:#9B9A97;--dark:#37352F;--dark-hover:#2A2925;
+--cobalt:#2383E2;--cobalt-tint:#EDF5FD;--cobalt-ink:#175FAE;--cobalt-edge:#CFE4FA;
+--teal:#0D9488;--teal-tint:#E8F6F4;--teal-ink:#0B6E66;
+--amber-tint:#FCF3E4;--amber-ink:#8F5B00;--amber-edge:#F2E0BD;
+--sans:Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:400 15px/1.55 var(--sans)}
+main{max-width:1180px;margin:0 auto;padding:28px 20px 80px}
+h1{font:600 24px/1.25 var(--sans);margin:4px 0 6px}
+h2{font:600 17px/1.3 var(--sans);margin:0}
+h3{font:600 14px/1.4 var(--sans);margin:0}
+p{margin:0 0 10px}
+.eyebrow,.k{font:600 11px/1.4 var(--sans);letter-spacing:.05em;text-transform:uppercase;color:var(--text2)}
+.sub{color:var(--text2);max-width:76ch}
+button{font:600 14px/1 var(--sans);border-radius:8px;padding:9px 14px;cursor:pointer;
+border:1px solid var(--border-strong);background:var(--bg);color:var(--text)}
+button:hover{background:var(--panel)}
+button.primary{background:var(--dark);border-color:var(--dark);color:#FFFFFF}
+button.primary:hover{background:var(--dark-hover)}
+button.link{border:0;background:none;padding:0;color:var(--cobalt-ink)}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,input:focus-visible,label:focus-within{outline:2px solid var(--cobalt);outline-offset:2px}
+input[type=text]{font:400 14px/1.3 var(--sans);border:1px solid var(--border-strong);border-radius:8px;
+padding:8px 10px;color:var(--text);background:var(--bg);width:100%}
+.bar{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin:18px 0 10px;padding:14px 16px;
+border:1px solid var(--border);border-radius:12px;background:var(--panel)}
+.bar .name{flex:1 1 200px;max-width:280px}
+.bar .count{margin-left:auto;color:var(--text2);font-size:14px;font-variant-numeric:tabular-nums}
+details.ref{border:1px solid var(--border);border-radius:12px;padding:12px 16px;margin-bottom:10px}
+details.ref summary{cursor:pointer;font-weight:600}
+details.ref ul{margin:8px 0 0;padding-left:20px;color:var(--text2)}
+details.ref p{margin-top:8px;color:var(--text2)}
+.strip{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0}
+.strip button{padding:7px 0;width:38px;border-radius:8px;font-variant-numeric:tabular-nums}
+.strip button.done{background:var(--teal-tint);border-color:var(--teal-tint);color:var(--teal-ink)}
+.strip button[aria-current="true"]{border-color:var(--cobalt);box-shadow:0 0 0 2px var(--cobalt-tint)}
+.work{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:24px;align-items:start}
+.head{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline;margin-bottom:10px}
+.head .id{color:var(--text3);font-size:13px;font-family:ui-monospace,Menlo,monospace}
+.record{border:1px solid var(--border);border-radius:12px;padding:12px 16px;background:var(--panel);
+margin-bottom:14px;font-size:14px}
+.record ul{margin:6px 0 0;padding-left:20px}
+.record .yes{color:var(--teal-ink);font-weight:600}
+.lines{display:flex;flex-direction:column;gap:8px}
+.line{border:1px solid var(--border);border-radius:12px;padding:10px 14px;max-width:94%}
+.line.rep{align-self:flex-end;background:var(--panel)}
+.line .said{white-space:pre-wrap;overflow-wrap:anywhere}
+.side{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto;padding-right:4px}
+fieldset{border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin:0 0 12px;min-width:0}
+legend{font:600 15px/1.3 var(--sans);padding:0 6px}
+.opt{display:flex;gap:10px;align-items:flex-start;padding:6px 8px;border-radius:8px;cursor:pointer;font-size:14px}
+.opt:hover{background:var(--panel)}
+.opt.on{background:var(--cobalt-tint);color:var(--cobalt-ink)}
+.opt input{margin-top:3px;accent-color:var(--cobalt)}
+.opt b{min-width:1ch}
+.note-in{margin-top:6px}
+.nav{display:flex;gap:8px;justify-content:space-between;margin-top:4px}
+.msg{background:var(--amber-tint);border:1px solid var(--amber-edge);color:var(--amber-ink);
+border-radius:12px;padding:10px 14px;font-size:14px;margin:10px 0}
+.msg[hidden]{display:none}
+@media (max-width:860px){.work{grid-template-columns:minmax(0,1fr)}.side{position:static;max-height:none}}
+</style></head><body><main>
+
+<div class="eyebrow">Scorer check &middot; human labels</div>
+<h1>Score these sales calls the way a sales manager would</h1>
+<p class="sub" id="intro"></p>
+
+<div class="bar">
+  <label class="name"><span class="k">Your name</span>
+    <input type="text" id="name" autocomplete="off" placeholder="e.g. Neharika"></label>
+  <button class="primary" id="download">Download my labels</button>
+  <button id="clear">Clear my labels</button>
+  <span class="count" id="count"></span>
+</div>
+<div class="msg" id="msg" hidden></div>
+
+<details class="ref" open><summary>The rules (the judge is given the same ones)</summary>
+<ul id="rules"></ul></details>
+<details class="ref"><summary id="product-title">The product (for Accuracy)</summary>
+<p id="pitch"></p><ul id="facts"></ul></details>
+
+<div class="strip" id="strip" aria-label="Conversations"></div>
+
+<div class="work">
+  <div>
+    <div class="head"><h2 id="title"></h2><span id="who"></span><span class="id" id="runid"></span></div>
+    <div class="record"><span class="k">What the test harness recorded</span><ul id="record"></ul></div>
+    <div class="lines" id="lines"></div>
+  </div>
+  <div class="side">
+    <div id="skills"></div>
+    <div class="nav"><button id="prev">Previous</button><button class="primary" id="next">Next conversation</button></div>
+  </div>
+</div>
+
+<script id="data" type="application/json">__LABELING_DATA__</script>
+<script>
+// All text from the data is written with textContent, never as HTML.
+const D = JSON.parse(document.getElementById("data").textContent);
+const KEY = "harness-labels:" + D.suite_id;
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag);
+  if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+// state = {name, scores: {run_id: {skill: 0-3}}, notes: {run_id: {skill: "..."}}}
+let state = {name: "", scores: {}, notes: {}};
+let saveWorks = true;
+try { const saved = localStorage.getItem(KEY); if (saved) state = JSON.parse(saved); }
+catch (e) { saveWorks = false; }
+function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { saveWorks = false; } }
+
+let at = 0;
+const total = D.items.length * D.skills.length;
+const scored = item => D.skills.filter(s => (state.scores[item.run_id] || {})[s.id] != null).length;
+const pretty = id => id.replace(/_/g, " ");
+
+function say(text) { $("msg").textContent = text; $("msg").hidden = !text; }
+
+function drawCount() {
+  const done = D.items.reduce((n, item) => n + scored(item), 0);
+  $("count").textContent = done + " of " + total + " scores";
+  [...$("strip").children].forEach((b, i) => {
+    b.classList.toggle("done", scored(D.items[i]) === D.skills.length);
+    b.setAttribute("aria-current", i === at ? "true" : "false");
+  });
+}
+
+function drawItem() {
+  const item = D.items[at];
+  $("title").textContent = "Conversation " + (at + 1) + " of " + D.items.length;
+  $("who").textContent = "Buyer: " + item.buyer + ", " + item.role + " at " + D.company;
+  $("runid").textContent = item.run_id;
+
+  const record = $("record"); record.replaceChildren();
+  for (const f of item.facts) {
+    const li = el("li", null, "Hidden fact “" + pretty(f.id) + "”: ");
+    li.append(f.earned_turn != null ? el("span", "yes", "earned on turn " + f.earned_turn)
+                                    : el("span", null, "never earned"));
+    record.append(li);
+  }
+  record.append(el("li", null, "The buyer’s final decision: " + pretty(item.decision)));
+
+  const lines = $("lines"); lines.replaceChildren();
+  for (const t of item.turns) {
+    const line = el("div", "line " + t.who);
+    line.append(el("div", "k", "Turn " + t.n + " · " + (t.who === "rep" ? "Rep" : "Buyer")),
+                el("div", "said", t.text));
+    lines.append(line);
+  }
+
+  const skills = $("skills"); skills.replaceChildren();
+  for (const s of D.skills) {
+    const box = el("fieldset"); box.append(el("legend", null, s.label));
+    const current = (state.scores[item.run_id] || {})[s.id];
+    s.anchors.forEach((anchor, score) => {
+      const opt = el("label", "opt" + (current === score ? " on" : ""));
+      const radio = el("input"); radio.type = "radio"; radio.name = s.id; radio.value = score;
+      radio.checked = current === score;
+      radio.addEventListener("change", () => {
+        (state.scores[item.run_id] = state.scores[item.run_id] || {})[s.id] = score;
+        save(); say("");
+        [...box.querySelectorAll(".opt")].forEach((o, i) => o.classList.toggle("on", i === score));
+        drawCount();
+      });
+      opt.append(radio, el("b", null, String(score)), el("span", null, anchor));
+      box.append(opt);
+    });
+    const note = el("input", "note-in"); note.type = "text";
+    note.placeholder = "Turns or a note (optional)";
+    note.setAttribute("aria-label", s.label + ": turns or a note");
+    note.value = (state.notes[item.run_id] || {})[s.id] || "";
+    note.addEventListener("input", () => {
+      (state.notes[item.run_id] = state.notes[item.run_id] || {})[s.id] = note.value; save(); });
+    box.append(note);
+    skills.append(box);
+  }
+  $("prev").disabled = at === 0;
+  $("next").disabled = at === D.items.length - 1;
+  drawCount();
+}
+
+function go(i) { at = i; drawItem(); window.scrollTo({top: $("strip").offsetTop - 8}); }
+
+function csvCell(v) { v = String(v); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
+
+function download() {
+  const name = state.name.trim();
+  if (!name) { say("Type your name first, so the file says whose labels these are."); $("name").focus(); return; }
+  const rows = [D.columns.join(",")];
+  for (const item of D.items) for (const s of D.skills) {
+    const score = (state.scores[item.run_id] || {})[s.id];
+    if (score == null) continue;                      // unscored skills are left out, not guessed
+    const note = (state.notes[item.run_id] || {})[s.id] || "";
+    rows.push([name, D.suite_id, item.run_id, s.id, score, note].map(csvCell).join(","));
+  }
+  if (rows.length === 1) { say("Nothing scored yet."); return; }
+  const left = total - (rows.length - 1);
+  const a = el("a");
+  a.href = URL.createObjectURL(new Blob([rows.join("\n") + "\n"], {type: "text/csv"}));
+  a.download = "labels-" + D.suite_id + "-" + name.toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".csv";
+  document.body.append(a); a.click(); a.remove();
+  say(left ? "Downloaded, with " + left + " scores still empty. You can keep going and download again."
+           : "Downloaded all " + total + " scores.");
+}
+
+$("intro").textContent = D.items.length + " conversations from suite " + D.suite_id + ". A rep sells "
+  + D.product + " to a buyer at " + D.company + ". Score the rep 0 to 3 on each skill. You see what the "
+  + "AI judge saw; you don’t see its scores or which agent was on the call. If you disagree with what "
+  + "the harness recorded, score your own view and say so in the note.";
+for (const r of D.rules) $("rules").append(el("li", null, r));
+$("product-title").textContent = "What " + D.product + " does, and the only true claims about it (for Accuracy)";
+$("pitch").textContent = D.pitch;
+for (const f of D.product_facts) $("facts").append(el("li", null, f));
+D.items.forEach((item, i) => {
+  const b = el("button", null, String(i + 1));
+  b.setAttribute("aria-label", "Conversation " + (i + 1));
+  b.addEventListener("click", () => go(i));
+  $("strip").append(b);
+});
+$("name").value = state.name || "";
+$("name").addEventListener("input", () => { state.name = $("name").value; save(); });
+$("download").addEventListener("click", download);
+$("clear").addEventListener("click", () => {
+  if (!confirm("Clear every score and note on this page? This can't be undone.")) return;
+  state = {name: "", scores: {}, notes: {}}; save(); $("name").value = ""; say(""); go(0);
+});
+$("prev").addEventListener("click", () => go(at - 1));
+$("next").addEventListener("click", () => go(at + 1));
+if (!saveWorks) say("This browser isn't saving your progress. Download your labels before closing the page.");
+const firstOpen = D.items.findIndex(item => scored(item) < D.skills.length);
+at = firstOpen < 0 ? 0 : firstOpen;
+drawItem();
+</script>
+</main></body></html>

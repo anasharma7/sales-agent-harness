@@ -11,7 +11,7 @@ Three rules keep a score honest:
    record contradicts: see `apply_caps`.
 3. The agent under test never sees this rubric (agents.py has no import of it).
 
-The scorer is NOT yet validated against human labels (planned Dec 3). Until
+The scorer is NOT yet validated against human labels (planned Dec 3; labeling.py). Until
 then its numbers are a first reading, and the report says so.
 """
 

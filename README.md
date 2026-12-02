@@ -12,6 +12,7 @@ GitHub shows these HTML files as source code. To see them as pages, open the fil
 - Readiness report: https://claude.ai/artifact/HvzdiyoaBcr7VJjqGT3FA1
 
 - [`showcase/index.html`](showcase/index.html): the click-through showcase. Meet the buyers, step through a real call turn by turn, see how it was scored, then the verdict. Built from the same 30 real conversations. Open it with a double-click, or rebuild it with `uv run harness showcase --suite-id real-dec01b`.
+- [`labels/real-dec01b-sheet.html`](labels/real-dec01b-sheet.html): the labeling sheet for the human check. Two people score the same 20 conversations without seeing the judge's scores or the agent's name, then `uv run harness agreement <a.csv> <b.csv>` compares them with the judge.
 - [`reports/real-dec01b.html`](reports/real-dec01b.html): a real suite (2 agents x 3 buyers x 5 runs, 30 conversations on Gemini, Dec 1). Scored with scorer v3 by `openai/gpt-oss-120b` on Groq, a different model family from the agents. Not yet validated against human labels. The same suite under the earlier scorers: [`v1`](reports/real-dec01b-v1.html) (`gemini-3.5-flash-lite`) and [`v2`](reports/real-dec01b-v2.html).
 - [`reports/sample-fake.html`](reports/sample-fake.html): the same page built offline from scripted conversations and canned scores. Shows the layout only.
 

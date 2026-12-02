@@ -854,3 +854,30 @@ uv run harness report --suite-id real-dec01b               -> reports/real-dec01
 
 **One-line explanation:** two judges disagreeing told us where the rubric was unclear; fixing the prompt, not the judge, brought them closer.
 
+## Stage 23 (Dec 2): the showcase page, for a first-time viewer
+
+**Why:** the report is for someone checking the evaluation. Sumanta needs to see the idea in a couple of minutes: who the buyers are, what a call looks like, how it gets scored, and the verdict. Ana chose a click-through page over a live run (it cannot fail mid-demo), real saved runs over illustrative data, and nSpire's brand with a product-concept framing.
+
+**What:**
+- `showcase.py`: `build_showcase()` reads the store into a plain dict; `render_showcase()` drops it into `showcase_template.html` as JSON. Python writes no HTML here.
+- `showcase_template.html`: a static page whose script builds the screen from the data. Sections: the question, how it works, the buyers (hidden facts shown on request), a call replay one turn at a time with facts unlocking beside it, the scores with cited turns you can select, the verdict, how far to trust it, what comes next.
+- `harness showcase --suite-id <id>` writes `showcase/index.html` (committed, so it opens straight from a clone).
+- It opens on the call with the most earned facts. A buyer whose facts were never earned in the suite gets a plain note saying so (Marcus in `real-dec01b`).
+
+**Rejected:** a live Run button (free-tier quota ran out mid-afternoon on Dec 1); hand-written sample conversations (anything shown as a result has to have happened); a JavaScript framework (one file, no build step, opens with a double-click).
+
+**Safety:** conversation text is model output, so the page only ever sets it as plain text (`textContent`), and `</` is escaped in the embedded JSON so text can't close the script tag. A test covers both.
+
+```
+uv run pytest -q                                           -> 308 passed, 2 deselected
+uv run harness showcase --suite-id real-dec01b --scorer-version v3
+    -> Showcase for suite real-dec01b (scorer v3, 30 scored conversations): showcase/index.html
+node --check on the page script                            -> no syntax errors
+```
+
+**Checked in a browser (Dec 2):** at phone width and at 1280 px. Stepped through a call, saw a fact unlock, opened the whole call, saw the outcome and four score cards, and the verdict cards. The only console error was the web fonts being blocked in the preview pane; the page falls back to system fonts.
+
+**Not checked:** the page in Safari or Firefox; the fonts loading on a normal connection.
+
+**One-line explanation:** the same saved data as the report, told as a story you click through, with nothing on the page that didn't happen.
+

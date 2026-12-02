@@ -23,6 +23,7 @@ from harness.personas import Persona, load_personas, load_scenario
 from harness.pricing import PRICES_RETRIEVED, cost_usd, total_cost_usd
 from harness.personas import REPO_ROOT
 from harness.report import build_report, render_html
+from harness.showcase import build_showcase, render_showcase
 from harness.runner import DEFAULT_MAX_TURNS, DEFAULT_TIMEOUT_S, run_conversation
 from harness.scorer import SCORER_VERSION, Scorer
 from harness.settings import SettingsError, judge_model
@@ -30,6 +31,7 @@ from harness.store import RETENTION_DAYS, Store, default_db_path
 from harness.suite import format_preview, run_suite, score_suite
 
 REPORTS_DIR = REPO_ROOT / "reports"
+SHOWCASE_PATH = REPO_ROOT / "showcase" / "index.html"
 
 FAKE_BANNER = ("=== FAKE MODE: scripted lines, no model calls. "
                "Shows the plumbing, not agent quality. ===")
@@ -95,6 +97,15 @@ def build_parser() -> argparse.ArgumentParser:
                         help="default: the newest version that scored this suite")
     report.add_argument("--out", type=Path, default=None)
     _add_db_arg(report)
+
+    showcase = commands.add_parser(
+        "showcase", help="write the click-through showcase page for a suite")
+    showcase.add_argument("--suite-id", default=None, help="default: the newest suite")
+    showcase.add_argument("--scorer-version", default=None,
+                          help="default: the newest version that scored this suite")
+    showcase.add_argument("--out", type=Path, default=None,
+                          help=f"default: {SHOWCASE_PATH.relative_to(REPO_ROOT)}")
+    _add_db_arg(showcase)
 
     show = commands.add_parser("show", help="print a saved run")
     show.add_argument("run_id")
@@ -409,6 +420,24 @@ def cmd_score(args: argparse.Namespace) -> int:
         return _score(store, args, suite_id, args.fake)
 
 
+def cmd_showcase(args: argparse.Namespace) -> int:
+    with Store(args.db) as store:
+        suite_id = args.suite_id or _newest_suite(store)
+        if suite_id is None or not store.list_runs(suite_id=suite_id):
+            print("No such suite saved. Run `harness suite` first.", file=sys.stderr)
+            return 2
+        versions = store.scorer_versions(suite_id)
+        version = args.scorer_version or (versions[-1] if versions else SCORER_VERSION)
+        data = build_showcase(store, suite_id=suite_id, scorer_version=version,
+                              personas=load_personas(), scenario=load_scenario())
+    path = args.out or SHOWCASE_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(render_showcase(data), encoding="utf-8")
+    print(f"Showcase for suite {suite_id} (scorer {version}, "
+          f"{len(data['runs'])} scored conversations): {path}")
+    return 0
+
+
 def cmd_report(args: argparse.Namespace) -> int:
     with Store(args.db) as store:
         suite_id = args.suite_id or _newest_suite(store)
@@ -463,6 +492,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_score(args)
     if args.command == "report":
         return cmd_report(args)
+    if args.command == "showcase":
+        return cmd_showcase(args)
     if args.command == "show":
         return cmd_show(args)
     if args.command == "purge":

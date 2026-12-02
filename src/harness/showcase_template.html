@@ -1,0 +1,499 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sales Agent Readiness</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Newsreader:wght@500&display=swap" rel="stylesheet">
+<style>
+/* Layout: one calm column; the call replay is the single emphasized object.
+   Tokens are nSpire's brand guidelines (docs/brand-guidelines.md). Light only, by design. */
+:root{--bg:#FFFFFF;--panel:#F7F6F3;--panel-deep:#F1F0EC;--border:#E9E9E7;--border-strong:#DCDBD7;
+--text:#37352F;--text2:#6B6A66;--text3:#9B9A97;--dark:#37352F;--dark-hover:#2A2925;
+--cobalt:#2383E2;--cobalt-tint:#EDF5FD;--cobalt-ink:#175FAE;--cobalt-edge:#CFE4FA;
+--teal:#0D9488;--teal-tint:#E8F6F4;--teal-ink:#0B6E66;--teal-edge:#CDEBE6;
+--amber:#D07C00;--amber-tint:#FCF3E4;--amber-ink:#8F5B00;--amber-edge:#F2E0BD;
+--serif:Newsreader,Georgia,serif;--sans:Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:400 16px/1.6 var(--sans)}
+main{max-width:1040px;margin:0 auto;padding-block:56px 96px;
+padding-left:max(20px,env(safe-area-inset-left,0px));padding-right:max(20px,env(safe-area-inset-right,0px))}
+section{margin-top:80px}
+h1{font:500 44px/1.12 var(--serif);letter-spacing:-0.015em;margin:10px 0 16px;max-width:17ch;text-wrap:balance}
+h2{font:600 22px/1.3 var(--sans);margin:0 0 6px;text-wrap:balance}
+h3{font:600 16px/1.4 var(--sans);margin:0}
+p{margin:0 0 12px}
+.eyebrow{font:600 11px/1.4 var(--sans);letter-spacing:.05em;text-transform:uppercase;color:var(--text2)}
+.lede{font-size:18px;color:var(--text2);max-width:60ch}
+.sub{color:var(--text2);max-width:66ch;margin-bottom:24px}
+.strip{display:flex;flex-wrap:wrap;gap:8px;margin-top:24px}
+.tag{display:inline-block;border-radius:5px;padding:2px 9px;font-size:13px;font-weight:600;
+background:var(--panel-deep);color:var(--text2)}
+.tag.cobalt{background:var(--cobalt-tint);color:var(--cobalt-ink)}
+.tag.teal{background:var(--teal-tint);color:var(--teal-ink)}
+.tag.amber{background:var(--amber-tint);color:var(--amber-ink)}
+.pill{display:inline-block;border-radius:20px;padding:3px 13px;font-size:13px;font-weight:600}
+.pill.ready{background:var(--teal-tint);color:var(--teal-ink)}
+.pill.notready,.pill.incomplete{background:var(--amber-tint);color:var(--amber-ink)}
+.pill.nodata{background:var(--panel-deep);color:var(--text2)}
+.grid{display:grid;gap:16px}
+.grid.three{grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+.grid.two{grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+.card{border:1px solid var(--border);border-radius:12px;padding:20px;background:var(--bg);min-width:0}
+.step .n{font:600 13px/1 var(--sans);color:var(--cobalt-ink);background:var(--cobalt-tint);
+border-radius:20px;display:inline-block;padding:5px 10px;margin-bottom:12px}
+.step p{color:var(--text2);margin:6px 0 0}
+.who{color:var(--text2);font-size:14px;margin:2px 0 10px}
+.voice{font-size:14px;color:var(--text2);margin-bottom:14px}
+button{font:600 14px/1 var(--sans);border-radius:8px;padding:10px 16px;cursor:pointer;
+border:1px solid var(--border-strong);background:var(--bg);color:var(--text)}
+button:hover{background:var(--panel)}
+button.primary{background:var(--dark);border-color:var(--dark);color:#FFFFFF}
+button.primary:hover{background:var(--dark-hover)}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--cobalt);outline-offset:2px}
+button.link{border:0;background:none;padding:0;color:var(--cobalt-ink);font-weight:600}
+button.link:hover{text-decoration:underline;background:none}
+.fact{border:1px dashed var(--border-strong);border-radius:8px;padding:10px 12px;margin-top:8px;
+font-size:14px;background:var(--panel);color:var(--text2)}
+.fact .k{display:block;font:600 11px/1.4 var(--sans);letter-spacing:.05em;text-transform:uppercase;
+color:var(--text3);margin-bottom:2px}
+.fact.open{border:1px solid var(--cobalt-edge);background:var(--cobalt-tint);color:var(--cobalt-ink)}
+.fact.open .k{color:var(--cobalt-ink)}
+.fact .hint{display:block;margin-top:4px;font-size:13px;color:var(--text2)}
+/* The call replay: the one emphasized object on the page. */
+.stage{border:1px solid var(--cobalt-edge);border-radius:12px;padding:24px;
+background:linear-gradient(180deg,var(--cobalt-tint),var(--bg) 220px);
+box-shadow:0 18px 40px -28px rgba(35,131,226,.35)}
+.pick{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center;margin-bottom:6px}
+.pick .label{font:600 11px/1.4 var(--sans);letter-spacing:.05em;text-transform:uppercase;color:var(--text2)}
+.choices{display:flex;flex-wrap:wrap;gap:6px}
+.choice{border-radius:20px;padding:7px 14px;font-weight:600;font-size:14px;background:var(--bg)}
+.choice[aria-pressed="true"]{border-color:var(--cobalt);background:var(--cobalt-tint);color:var(--cobalt-ink)}
+.blurb{color:var(--text2);font-size:14px;margin:8px 0 18px}
+.call{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:20px;align-items:start}
+.lines{display:flex;flex-direction:column;gap:10px;min-height:120px}
+.line{border:1px solid var(--border);border-radius:12px;padding:12px 14px;background:var(--bg);max-width:92%}
+.line.agent{align-self:flex-end;background:var(--panel)}
+.line .meta{font:600 11px/1.4 var(--sans);letter-spacing:.05em;text-transform:uppercase;
+color:var(--text3);margin-bottom:4px}
+.line .said{white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px}
+.line .marks{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.line.cited{border-color:var(--cobalt);box-shadow:0 0 0 3px var(--cobalt-tint)}
+.empty{color:var(--text2);font-size:15px;padding:18px 0}
+.side{position:sticky;top:16px}
+.side h3{margin-bottom:2px}
+.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:18px}
+.progress{color:var(--text2);font-size:14px;margin-left:auto}
+.note{background:var(--amber-tint);border:1px solid var(--amber-edge);color:var(--amber-ink);
+border-radius:12px;padding:12px 16px;font-size:14px;margin:0 0 16px}
+.result{margin-top:28px;padding-top:24px;border-top:1px solid var(--border)}
+.score .top{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.dots{display:flex;gap:5px}
+.dots i{width:12px;height:12px;border-radius:50%;background:var(--panel-deep);border:1px solid var(--border-strong)}
+.dots i.on{background:var(--cobalt);border-color:var(--cobalt)}
+.score .num{font-size:14px;color:var(--text2);white-space:nowrap}
+.score p{font-size:14px;color:var(--text2);margin:10px 0}
+.cites{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px;color:var(--text2)}
+.cites button{padding:4px 9px;font-size:13px;border-radius:5px}
+.skill{margin-top:14px}
+.skill .row{display:flex;justify-content:space-between;gap:12px;font-size:14px}
+.skill .num{color:var(--text2);white-space:nowrap;font-variant-numeric:tabular-nums}
+.track{position:relative;height:10px;border-radius:5px;background:var(--panel-deep);margin:6px 0 2px}
+.range{position:absolute;top:0;height:10px;border-radius:5px;background:var(--cobalt-edge)}
+.dot{position:absolute;top:-3px;width:16px;height:16px;margin-left:-8px;border-radius:50%;
+background:var(--cobalt);border:2px solid var(--bg)}
+.bar{position:absolute;top:-4px;height:18px;width:1px;background:var(--text3)}
+.scale{display:flex;justify-content:space-between;font-size:11px;color:var(--text3);margin-top:8px}
+.finding{border-left:3px solid var(--cobalt);padding:2px 0 2px 14px;margin:24px 0 0;max-width:66ch}
+.trust{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:1px;
+background:var(--border);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.trust div{background:var(--panel);padding:14px 16px;font-size:14px}
+.trust .k{display:block;font:600 11px/1.4 var(--sans);letter-spacing:.05em;text-transform:uppercase;
+color:var(--text2);margin-bottom:2px}
+.trust .warn{color:var(--amber-ink);font-weight:600}
+ul.next{margin:0;padding-left:20px;color:var(--text2)}
+ul.next li{margin-bottom:6px}
+ul.next b{color:var(--text)}
+footer{margin-top:72px;padding-top:16px;border-top:1px solid var(--border);color:var(--text3);font-size:13px}
+@media (max-width:760px){h1{font-size:34px}.call{grid-template-columns:minmax(0,1fr)}.side{position:static}
+.line{max-width:100%}.progress{margin-left:0;width:100%}}
+@media (prefers-reduced-motion:no-preference){.line{animation:in .25s ease-out}
+@keyframes in{from{opacity:.2;transform:translateY(6px)}to{opacity:1;transform:none}}}
+</style></head><body><main>
+
+<div class="eyebrow">Product concept &middot; prototype by Ana Sharma</div>
+<h1>Is your AI sales agent ready to talk to buyers?</h1>
+<p class="lede">When an AI agent runs the sales call, someone still has to decide whether it's
+good enough to meet your customers. This puts the agent in front of practice buyers first,
+the way a sales manager would test a new rep.</p>
+<div class="strip" id="strip"></div>
+
+<section>
+<div class="eyebrow">How it works</div>
+<h2>Three steps, and code keeps the rules</h2>
+<p class="sub">The agent can't talk its way to a good score. Code decides whose turn it is,
+what the buyer is allowed to reveal, and whether a score has evidence behind it.</p>
+<div class="grid three">
+<div class="card step"><span class="n">1</span><h3>Sage plays the buyer</h3>
+<p>Each buyer has a name, a role, a voice, and facts they share only when the agent asks the
+right question.</p></div>
+<div class="card step"><span class="n">2</span><h3>Your agent runs the call</h3>
+<p>If the buyer gives away a fact the agent didn't earn, that call is thrown out. It never
+counts in the agent's favor.</p></div>
+<div class="card step"><span class="n">3</span><h3>Every call is scored with evidence</h3>
+<p>A separate judge scores each skill from 0 to 3 and must point at the turns that earned
+it. Code rejects a score that cites a turn that doesn't exist.</p></div>
+</div>
+</section>
+
+<section>
+<div class="eyebrow">The buyers</div>
+<h2 id="buyers-title"></h2>
+<p class="sub">The agent sees only a name, a role and a company. What each buyer is holding
+stays locked until it's earned.</p>
+<div class="grid three" id="buyers"></div>
+</section>
+
+<section>
+<div class="eyebrow">Watch a call</div>
+<h2>Step through a real conversation</h2>
+<p class="sub">These are saved calls between an AI agent and a practice buyer, shown exactly
+as they happened. Pick a buyer and an agent, then move through the call one turn at a time.</p>
+<div class="stage">
+  <div class="pick"><span class="label">Buyer</span><div class="choices" id="pick-buyer"></div></div>
+  <div class="pick"><span class="label">Agent</span><div class="choices" id="pick-agent"></div></div>
+  <p class="blurb" id="blurb"></p>
+  <div id="buyer-note"></div>
+  <div class="call">
+    <div>
+      <div class="lines" id="lines" aria-live="polite"></div>
+      <div class="controls">
+        <button class="primary" id="next">Next turn</button>
+        <button id="all">Show the whole call</button>
+        <button id="restart">Start over</button>
+        <button id="another">Another call</button>
+        <span class="progress" id="progress"></span>
+      </div>
+    </div>
+    <aside class="side">
+      <h3 id="side-title"></h3>
+      <p class="who" id="side-count"></p>
+      <div id="side-facts"></div>
+    </aside>
+  </div>
+  <div class="result" id="result" hidden>
+    <div class="eyebrow">The call is over</div>
+    <h2 id="result-title"></h2>
+    <p class="sub">Select a cited turn to see the line the judge pointed at.</p>
+    <div class="grid two" id="scores"></div>
+  </div>
+</div>
+</section>
+
+<section>
+<div class="eyebrow">The verdict</div>
+<h2 id="verdict-title"></h2>
+<p class="sub" id="verdict-sub"></p>
+<div class="grid two" id="agents"></div>
+<p class="finding" id="finding" hidden></p>
+</section>
+
+<section>
+<div class="eyebrow">How far to trust this</div>
+<h2>What's solid, and what isn't yet</h2>
+<p class="sub">A readiness score is only useful if you know what stands behind it.</p>
+<div class="trust" id="trust"></div>
+</section>
+
+<section>
+<div class="eyebrow">What comes next</div>
+<h2>From a prototype to something a customer can use</h2>
+<ul class="next">
+<li><b>Check the judge against people.</b> Two people label the same calls blind, and the
+judge's scores are compared with theirs, skill by skill.</li>
+<li><b>Try to cheat it.</b> An agent built to game the scoring runs through the same buyers,
+to show what the checks catch.</li>
+<li><b>Plug in your own agent.</b> Point it at an agent by web address, so a customer can
+test the agent they already have.</li>
+</ul>
+</section>
+
+<footer id="footer"></footer>
+</main>
+
+<script id="data" type="application/json">__SHOWCASE_DATA__</script>
+<script>
+"use strict";
+const D = JSON.parse(document.getElementById("data").textContent);
+const $ = id => document.getElementById(id);
+
+// Build an element. Text always goes in as textContent, never as HTML.
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined && text !== null) node.textContent = text;
+  return node;
+}
+const words = s => String(s).replace(/_/g, " ");
+const buyerById = id => D.buyers.find(b => b.id === id);
+const factOf = (buyer, id) => buyer.facts.find(f => f.id === id);
+
+// ---- top strip -------------------------------------------------------------
+(function strip() {
+  const box = $("strip");
+  if (D.is_fake) box.append(el("span", "tag amber", "Scripted sample, not real calls"));
+  box.append(el("span", "tag cobalt", D.trust.conversations + " " + (D.is_fake ? "scripted" : "real") + " conversations"));
+  box.append(el("span", "tag", D.buyers.length + " practice buyers"));
+  box.append(el("span", "tag", "Every company and person here is made up"));
+})();
+
+// ---- buyers ----------------------------------------------------------------
+(function buyers() {
+  $("buyers-title").textContent = "Meet the " + D.buyers.length + " buyers at " + D.company;
+  for (const b of D.buyers) {
+    const card = el("div", "card");
+    card.append(el("h3", "", b.name), el("p", "who", b.role), el("p", "voice", b.voice));
+    const facts = el("div");
+    const draw = open => {
+      facts.replaceChildren();
+      b.facts.forEach((f, i) => {
+        const box = el("div", "fact" + (open ? " open" : ""));
+        box.append(el("span", "k", open ? "Hidden fact " + (i + 1) : "Locked fact " + (i + 1)));
+        box.append(document.createTextNode(open ? f.fact : "Says instead: “" + f.cover + "”"));
+        if (open) box.append(el("span", "hint", "Unlocks when: " + f.unlock));
+        facts.append(box);
+      });
+    };
+    const toggle = el("button", "link", "Show what " + b.name.split(" ")[0] + " is holding");
+    let open = false;
+    toggle.addEventListener("click", () => {
+      open = !open;
+      draw(open);
+      toggle.textContent = (open ? "Hide what " : "Show what ") + b.name.split(" ")[0] + " is holding";
+    });
+    draw(false);
+    card.append(facts, el("p", ""), toggle);
+    $("buyers").append(card);
+  }
+})();
+
+// ---- the call replay -------------------------------------------------------
+const state = { buyer: D.start ? D.start.buyer : null, agent: D.start ? D.start.agent : null,
+                index: 0, shown: 0 };
+const pairRuns = () => D.runs.filter(r => r.buyer === state.buyer && r.agent === state.agent);
+const currentRun = () => { const runs = pairRuns(); return runs[state.index % Math.max(runs.length, 1)]; };
+
+function choices(boxId, items, key) {
+  const box = $(boxId);
+  box.replaceChildren();
+  for (const item of items) {
+    const b = el("button", "choice", item.label);
+    b.setAttribute("aria-pressed", String(state[key] === item.id));
+    b.addEventListener("click", () => { state[key] = item.id; state.index = 0; state.shown = 0; drawCall(); });
+    box.append(b);
+  }
+}
+
+function earnedSoFar(run) {
+  const ids = [];
+  run.turns.slice(0, state.shown).forEach(t => t.earned.forEach(id => ids.push(id)));
+  return ids;
+}
+
+function drawSide(run, buyer) {
+  const first = buyer.name.split(" ")[0];
+  const earned = run ? earnedSoFar(run) : [];
+  $("side-title").textContent = "What " + first + " is holding";
+  $("side-count").textContent = earned.length + " of " + buyer.facts.length + " earned so far";
+  const box = $("side-facts");
+  box.replaceChildren();
+  buyer.facts.forEach((f, i) => {
+    const open = earned.includes(f.id);
+    const card = el("div", "fact" + (open ? " open" : ""));
+    card.append(el("span", "k", open ? "Earned" : "Locked fact " + (i + 1)));
+    card.append(document.createTextNode(open ? f.fact : "Unlocks when: " + f.unlock));
+    box.append(card);
+  });
+}
+
+function drawLines(run, buyer) {
+  const box = $("lines");
+  box.replaceChildren();
+  if (!run) { box.append(el("p", "empty", "No scored call is saved for this pair.")); return; }
+  if (state.shown === 0) box.append(el("p", "empty", "The agent opens the call. Select Next turn to begin."));
+  const cited = {};
+  if (state.shown >= run.turns.length)
+    run.scores.forEach(s => s.turns.forEach(n => (cited[n] = cited[n] || []).push(s.label)));
+  for (const t of run.turns.slice(0, state.shown)) {
+    const line = el("div", "line " + t.who);
+    line.id = "turn-" + t.n;
+    line.tabIndex = -1;
+    line.append(el("div", "meta", "Turn " + t.n + " · " + (t.who === "agent" ? "Agent" : buyer.name)));
+    line.append(el("div", "said", t.text));
+    const marks = el("div", "marks");
+    t.earned.forEach(id => {
+      const f = factOf(buyer, id);
+      marks.append(el("span", "tag cobalt", "Earned a hidden fact" + (f ? "" : ": " + words(id))));
+    });
+    (cited[t.n] || []).forEach(label => marks.append(el("span", "tag", "Cited for " + label)));
+    if (marks.childNodes.length) line.append(marks);
+    box.append(line);
+  }
+}
+
+function drawResult(run) {
+  const done = run && state.shown >= run.turns.length;
+  $("result").hidden = !done;
+  if (!done) return;
+  const total = run.scores.reduce((sum, s) => sum + s.score, 0);
+  $("result-title").textContent = "Outcome: " + words(run.outcome) + ". Scored " + total +
+    " of " + run.scores.length * 3 + " across " + run.scores.length + " skills.";
+  const box = $("scores");
+  box.replaceChildren();
+  for (const s of run.scores) {
+    const card = el("div", "card score");
+    const top = el("div", "top");
+    const dots = el("div", "dots");
+    dots.setAttribute("role", "img");
+    dots.setAttribute("aria-label", s.score + " of 3");
+    for (let i = 1; i <= 3; i++) dots.append(el("i", i <= s.score ? "on" : ""));
+    const right = el("div", "top");
+    right.append(dots, el("span", "num", s.score + " of 3"));
+    top.append(el("h3", "", s.label), right);
+    const cites = el("div", "cites");
+    cites.append(el("span", "", "Cited turns"));
+    s.turns.forEach(n => {
+      const b = el("button", "", String(n));
+      b.setAttribute("aria-label", "Show turn " + n);
+      b.addEventListener("click", () => showTurn(n));
+      cites.append(b);
+    });
+    card.append(top, el("p", "", s.why), cites);
+    box.append(card);
+  }
+}
+
+function showTurn(n) {
+  document.querySelectorAll(".line.cited").forEach(x => x.classList.remove("cited"));
+  const line = $("turn-" + n);
+  if (!line) return;
+  line.classList.add("cited");
+  line.scrollIntoView({ block: "center", behavior: "smooth" });
+  line.focus({ preventScroll: true });
+}
+
+function drawCall() {
+  if (!state.buyer) { $("lines").append(el("p", "empty", "No scored calls are saved in this suite.")); return; }
+  const buyer = buyerById(state.buyer);
+  const agent = D.agents.find(a => a.name === state.agent);
+  const runs = pairRuns();
+  const run = currentRun();
+  choices("pick-buyer", D.buyers.map(b => ({ id: b.id, label: b.name + ", " + b.role })), "buyer");
+  choices("pick-agent", D.agents.map(a => ({ id: a.name, label: a.name })), "agent");
+  $("blurb").textContent = (agent && agent.blurb ? agent.name + ": " + agent.blurb + " " : "") +
+    (runs.length ? "Call " + (state.index % runs.length + 1) + " of " + runs.length + " saved for this pair." : "");
+  const note = $("buyer-note");
+  note.replaceChildren();
+  if (buyer.never_earned)
+    note.append(el("p", "note", "No agent earned " + buyer.name.split(" ")[0] + "'s facts in this set of calls. " +
+      "The rule that decides when they unlock was too narrow for this buyer; it has since been corrected, " +
+      "and these calls are being run again."));
+  drawLines(run, buyer);
+  drawSide(run, buyer);
+  drawResult(run);
+  const total = run ? run.turns.length : 0;
+  $("progress").textContent = run ? "Turn " + state.shown + " of " + total : "";
+  $("next").disabled = !run || state.shown >= total;
+  $("all").disabled = !run || state.shown >= total;
+  $("restart").disabled = !run || state.shown === 0;
+  $("another").disabled = runs.length < 2;
+}
+
+$("next").addEventListener("click", () => { state.shown += 1; drawCall(); });
+$("all").addEventListener("click", () => { const r = currentRun(); if (r) { state.shown = r.turns.length; drawCall(); } });
+$("restart").addEventListener("click", () => { state.shown = 0; drawCall(); });
+$("another").addEventListener("click", () => { state.index += 1; state.shown = 0; drawCall(); });
+drawCall();
+
+// ---- the verdict -----------------------------------------------------------
+(function verdict() {
+  const pct = x => (x / 3 * 100).toFixed(1) + "%";
+  const ready = D.agents.filter(a => a.verdict === "Ready").length;
+  $("verdict-title").textContent = ready === D.agents.length && ready ? "Ready to meet buyers"
+    : ready ? ready + " of " + D.agents.length + " agents are ready" : "Not ready yet, and here's why";
+  $("verdict-sub").textContent = "Ready means an average of at least " + D.ready_bar.skill_mean +
+    " of 3 on every skill, and at least " + Math.round(D.ready_bar.positive_rate * 100) +
+    "% of calls ending in a meeting or an agreed follow-up. The dot is the average across all calls; " +
+    "the band runs from the lowest call to the highest.";
+  for (const a of D.agents) {
+    const card = el("div", "card");
+    card.append(el("div", "eyebrow", "Agent"), el("h3", "", a.name));
+    const p = el("p", "");
+    p.style.margin = "8px 0";
+    p.append(el("span", "pill " + a.verdict.toLowerCase().replace(/ /g, ""), a.verdict));
+    card.append(p, el("p", "who", a.why));
+    for (const s of a.skills) {
+      const block = el("div", "skill");
+      const row = el("div", "row");
+      row.append(el("span", "", s.label),
+                 el("span", "num", s.n ? s.mean.toFixed(1) + " of 3 · range " + s.low + "–" + s.high : "not scored"));
+      block.append(row);
+      if (s.n) {
+        const track = el("div", "track");
+        track.setAttribute("role", "img");
+        track.setAttribute("aria-label", s.label + ": average " + s.mean.toFixed(1) + " of 3, range " + s.low + " to " + s.high);
+        const bar = el("span", "bar"); bar.style.left = pct(D.ready_bar.skill_mean);
+        const range = el("span", "range"); range.style.left = pct(s.low); range.style.width = pct(s.high - s.low);
+        const dot = el("span", "dot"); dot.style.left = pct(s.mean);
+        track.append(bar, range, dot);
+        block.append(track);
+      }
+      card.append(block);
+    }
+    const scale = el("div", "scale");
+    ["0", "1", "2 = pass", "3"].forEach(t => scale.append(el("span", "", t)));
+    card.append(scale);
+    if (a.positive_rate !== null) {
+      const foot = el("p", "who", a.valid + " calls · " + Math.round(a.positive_rate * 100) + "% ended in a meeting or follow-up");
+      foot.style.margin = "14px 0 0";
+      card.append(foot);
+    }
+    $("agents").append(card);
+  }
+  if (D.agents.length === 2) {
+    const [a, b] = D.agents;
+    let best = null;
+    a.skills.forEach((x, i) => {
+      const y = b.skills[i];
+      if (x.n && y && y.n && (!best || Math.abs(x.mean - y.mean) > best.gap))
+        best = { gap: Math.abs(x.mean - y.mean), label: x.label, hi: x.mean > y.mean ? [a, x] : [b, y], lo: x.mean > y.mean ? [b, y] : [a, x] };
+    });
+    if (best && best.gap >= 0.5) {
+      const f = $("finding");
+      f.hidden = false;
+      f.append(el("b", "", "The biggest difference is " + best.label + ". "));
+      f.append(document.createTextNode(best.hi[0].name + " averages " + best.hi[1].mean.toFixed(1) + " of 3, and " +
+        best.lo[0].name + " averages " + best.lo[1].mean.toFixed(1) + ". The two agents differ in one way only: one asks before it pitches."));
+    }
+  }
+})();
+
+// ---- trust and footer ------------------------------------------------------
+(function trust() {
+  const cell = (k, text, warn) => {
+    const d = el("div");
+    d.append(el("span", "k", k), warn ? el("span", "warn", text) : document.createTextNode(text));
+    return d;
+  };
+  const t = D.trust;
+  const judge = t.judges.length ? t.judges.join(", ") : "not scored yet";
+  $("trust").append(
+    cell("Who scores the calls", judge + (t.same_family ? ". Same model family as the agents." : ". A different model family from the agents, so it isn't marking its own homework."), t.same_family),
+    cell("Checked against people", "Not yet. Human labeling comes next.", true),
+    cell("Who decides a fact was earned", t.ai_gate ? "An AI referee, with keyword rules as backup." : "Keyword rules in code. An AI referee is built and not yet used at this scale.", false),
+    cell("The data", t.conversations + (D.is_fake ? " scripted" : " real") + " conversations. Every company, person and number is made up.", false));
+  $("footer").textContent = "Suite " + D.suite_id + " · scorer " + D.scorer_version + " · built " + D.generated +
+    " · a prototype, not a shipped product";
+})();
+</script>
+</body></html>
